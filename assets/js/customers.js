@@ -1,94 +1,112 @@
 /**
  * View: VPDL Client Directory & Lead Intelligence Registry Scripts
  * File: assets/js/customers.js
- * @version 1.0.0
+ * @version 1.1.0
  */
 
 (function() {
-    'use strict';
+	'use strict';
 
-    document.addEventListener('DOMContentLoaded', function() {
-        var moduleContainer = document.getElementById('vpdlCustomersModule');
-        if (!moduleContainer) {
-            return;
-        }
+	function copyToClipboardFallback(text, onSuccess) {
+		var tempInput = document.createElement('textarea');
+		tempInput.value = text;
+		tempInput.setAttribute('readonly', '');
+		tempInput.style.position = 'fixed';
+		tempInput.style.opacity = '0';
+		document.body.appendChild(tempInput);
+		tempInput.select();
 
-        // Tab Navigation
-        var tabButtons = moduleContainer.querySelectorAll('[data-action="switch-tab"]');
-        var paneList   = document.getElementById('vpdlCustTabPaneList');
-        var paneAdd    = document.getElementById('vpdlCustTabPaneAdd');
+		try {
+			var ok = document.execCommand('copy');
+			document.body.removeChild(tempInput);
+			if (ok) {
+				onSuccess();
+				return;
+			}
+		} catch (err) {
+			document.body.removeChild(tempInput);
+		}
 
-        tabButtons.forEach(function(btn) {
-            btn.addEventListener('click', function() {
-                var tabKey = btn.getAttribute('data-tab');
+		window.prompt('Copy to clipboard: Ctrl+C, Enter', text);
+	}
 
-                tabButtons.forEach(function(b) {
-                    b.classList.remove('is-active');
-                    b.setAttribute('aria-selected', 'false');
-                });
+	document.addEventListener('DOMContentLoaded', function() {
+		var moduleContainer = document.getElementById('vpdlCustomersModule');
+		if (!moduleContainer) {
+			return;
+		}
 
-                btn.classList.add('is-active');
-                btn.setAttribute('aria-selected', 'true');
+		// Live Search Filter
+		var searchInput  = document.getElementById('vpdlCustomerSearch');
+		var countDisplay = document.getElementById('vpdlCustomerCountDisplay');
 
-                if (tabKey === 'add') {
-                    if (paneList) paneList.classList.remove('is-active');
-                    if (paneAdd) paneAdd.classList.add('is-active');
-                } else {
-                    if (paneAdd) paneAdd.classList.remove('is-active');
-                    if (paneList) paneList.classList.add('is-active');
-                }
-            });
-        });
+		if (searchInput) {
+			var allRows    = moduleContainer.querySelectorAll('.vpdl-cust-row');
+			var totalCount = allRows.length;
 
-        // Live Search Filter
-        var searchInput = document.getElementById('vpdlCustomerSearch');
-        if (searchInput) {
-            searchInput.addEventListener('input', function() {
-                var filter = searchInput.value.toLowerCase();
-                var rows   = moduleContainer.querySelectorAll('.vpdl-cust-row');
+			searchInput.addEventListener('input', function() {
+				var filter  = searchInput.value.toLowerCase().trim();
+				var visible = 0;
 
-                rows.forEach(function(row) {
-                    var text = row.textContent.toLowerCase();
-                    row.style.display = text.indexOf(filter) > -1 ? '' : 'none';
-                });
-            });
-        }
+				allRows.forEach(function(row) {
+					var text    = row.textContent.toLowerCase();
+					var matches = text.indexOf(filter) > -1;
+					row.style.display = matches ? '' : 'none';
+					if (matches) visible++;
+				});
 
-        // Copy Proposal Link via Clipboard API
-        var copyButtons = moduleContainer.querySelectorAll('[data-action="copy-quote-link"]');
-        copyButtons.forEach(function(copyBtn) {
-            copyBtn.addEventListener('click', function() {
-                var url = copyBtn.getAttribute('data-url');
-                if (!url) return;
+				if (countDisplay) {
+					countDisplay.textContent = filter === ''
+						? 'Showing ' + totalCount + (totalCount === 1 ? ' client' : ' clients')
+						: 'Showing ' + visible + ' of ' + totalCount + (totalCount === 1 ? ' client' : ' clients');
+				}
+			});
+		}
 
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    navigator.clipboard.writeText(url).then(function() {
-                        var label = copyBtn.querySelector('span');
-                        if (label) {
-                            var prev = label.textContent;
-                            label.textContent = 'Copied!';
-                            setTimeout(function() {
-                                label.textContent = prev;
-                            }, 2000);
-                        }
-                    }).catch(function() {
-                        window.prompt('Copy to clipboard: Ctrl+C, Enter', url);
-                    });
-                } else {
-                    window.prompt('Copy to clipboard: Ctrl+C, Enter', url);
-                }
-            });
-        });
+		// Copy Proposal Link via Clipboard API
+		var copyButtons = moduleContainer.querySelectorAll('[data-action="copy-quote-link"]');
+		copyButtons.forEach(function(copyBtn) {
+			copyBtn.addEventListener('click', function() {
+				var url = copyBtn.getAttribute('data-url');
+				if (!url) return;
 
-        // Confirm Customer Deletion
-        var deleteForms = moduleContainer.querySelectorAll('form[data-action="delete-customer"]');
-        deleteForms.forEach(function(form) {
-            form.addEventListener('submit', function(e) {
-                var confirmMsg = 'Permanently remove this customer record and their dossier?';
-                if (!window.confirm(confirmMsg)) {
-                    e.preventDefault();
-                }
-            });
-        });
-    });
+				var onCopied = function() {
+					var label = copyBtn.querySelector('span');
+					if (label) {
+						var prev = label.textContent;
+						label.textContent = 'Copied!';
+						setTimeout(function() {
+							label.textContent = prev;
+						}, 2000);
+					}
+				};
+
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(url).then(onCopied).catch(function() {
+						copyToClipboardFallback(url, onCopied);
+					});
+				} else {
+					copyToClipboardFallback(url, onCopied);
+				}
+			});
+		});
+
+		// Confirm Customer Deletion
+		var deleteForms = moduleContainer.querySelectorAll('form[data-action="delete-customer"], form[data-action="confirm-delete"]');
+		deleteForms.forEach(function(form) {
+			form.addEventListener('submit', function(e) {
+				var confirmMsg = 'Permanently remove this customer record and their dossier?';
+				if (!window.confirm(confirmMsg)) {
+					e.preventDefault();
+				}
+			});
+		});
+
+		// Print Window (Separate Customer View Page)
+		moduleContainer.querySelectorAll('[data-action="print-window"]').forEach(function(btn) {
+			btn.addEventListener('click', function() {
+				window.print();
+			});
+		});
+	});
 })();

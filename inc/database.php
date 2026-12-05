@@ -1,8 +1,10 @@
 <?php
 /**
  * VPDL Database Provisioning & Migration Handler
+ * File: inc/database.php
  *
  * @package VPDLManagement
+ * @version 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -17,16 +19,21 @@ if ( ! defined( 'ABSPATH' ) ) {
 function vpdl_network_activate( $network_wide ) {
 	if ( is_multisite() && $network_wide ) {
 		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$blog_ids = $wpdb->get_col( "SELECT blog_id FROM {$wpdb->blogs}" );
 		foreach ( $blog_ids as $blog_id ) {
 			switch_to_blog( (int) $blog_id );
 			vpdl_install_single();
-			vpdl_setup_roles_and_caps();
+			if ( function_exists( 'vpdl_setup_roles_and_caps' ) ) {
+				vpdl_setup_roles_and_caps();
+			}
 			restore_current_blog();
 		}
 	} else {
 		vpdl_install_single();
-		vpdl_setup_roles_and_caps();
+		if ( function_exists( 'vpdl_setup_roles_and_caps' ) ) {
+			vpdl_setup_roles_and_caps();
+		}
 	}
 }
 
@@ -37,13 +44,34 @@ function vpdl_network_activate( $network_wide ) {
  * @param array   $args     Arguments.
  */
 function vpdl_on_initialize_site( $new_site, $args ) {
+	if ( ! function_exists( 'is_plugin_active_for_network' ) ) {
+		require_once ABSPATH . 'wp-admin/includes/plugin.php';
+	}
+
 	if ( is_plugin_active_for_network( plugin_basename( VPDL_FILE ) ) ) {
 		switch_to_blog( (int) $new_site->blog_id );
 		vpdl_install_single();
-		vpdl_setup_roles_and_caps();
+		if ( function_exists( 'vpdl_setup_roles_and_caps' ) ) {
+			vpdl_setup_roles_and_caps();
+		}
 		restore_current_blog();
 	}
 }
+
+/**
+ * Runs database provisioning/migrations when plugin version changes.
+ */
+function vpdl_maybe_upgrade_db() {
+	$installed_version = get_option( 'vpdl_version', '' );
+	if ( defined( 'VPDL_VERSION' ) && $installed_version !== VPDL_VERSION ) {
+		vpdl_install_single();
+		if ( function_exists( 'vpdl_setup_roles_and_caps' ) ) {
+			vpdl_setup_roles_and_caps();
+		}
+		update_option( 'vpdl_version', VPDL_VERSION );
+	}
+}
+add_action( 'plugins_loaded', 'vpdl_maybe_upgrade_db', 5 );
 
 /**
  * Provisions schema tables and default plugin settings.
@@ -78,7 +106,8 @@ function vpdl_install_single() {
 		assigned_to bigint(20) DEFAULT NULL,
 		created_at datetime DEFAULT CURRENT_TIMESTAMP NOT NULL,
 		PRIMARY KEY  (id),
-		KEY idx_phone (phone)
+		KEY idx_phone (phone),
+		KEY idx_assigned_to (assigned_to)
 	) {$charset_collate};
 	CREATE TABLE {$t_supp} (
 		id mediumint(9) NOT NULL AUTO_INCREMENT,
@@ -98,11 +127,11 @@ function vpdl_install_single() {
 	CREATE TABLE {$t_inq} (
 		id mediumint(9) NOT NULL AUTO_INCREMENT,
 		customer_id mediumint(9) NOT NULL,
-		service_category varchar(50) NOT NULL,
+		service_category varchar(150) NOT NULL,
 		assigned_consultant bigint(20) DEFAULT NULL,
 		consultant_fee decimal(10,2) DEFAULT 0.00 NOT NULL,
 		notes text DEFAULT NULL,
-		status varchar(30) DEFAULT 'New' NOT NULL,
+		status varchar(50) DEFAULT 'New' NOT NULL,
 		next_followup_date date DEFAULT NULL,
 		created_by varchar(100) NOT NULL,
 		created_at datetime DEFAULT CURRENT_TIMESTAMP NOT NULL,
@@ -118,7 +147,7 @@ function vpdl_install_single() {
 		description varchar(255) NOT NULL,
 		fee decimal(10,2) NOT NULL DEFAULT 0.00,
 		PRIMARY KEY  (id),
-		UNIQUE KEY code (code)
+		KEY idx_category_code (category, code)
 	) {$charset_collate};
 	CREATE TABLE {$t_quotes} (
 		id mediumint(9) NOT NULL AUTO_INCREMENT,
@@ -136,6 +165,7 @@ function vpdl_install_single() {
 		PRIMARY KEY  (id),
 		UNIQUE KEY quote_number (quote_number),
 		UNIQUE KEY access_token (access_token),
+		KEY idx_customer (customer_id),
 		KEY idx_status (status)
 	) {$charset_collate};
 	CREATE TABLE {$t_po} (
@@ -173,6 +203,8 @@ function vpdl_install_single() {
 		PRIMARY KEY  (id),
 		UNIQUE KEY invoice_number (invoice_number),
 		UNIQUE KEY access_token (access_token),
+		KEY idx_quote (quote_id),
+		KEY idx_customer (customer_id),
 		KEY idx_payment_status (payment_status)
 	) {$charset_collate};
 	CREATE TABLE {$t_receipts} (
@@ -203,11 +235,14 @@ function vpdl_install_single() {
 		entry_date date NOT NULL,
 		created_at datetime DEFAULT CURRENT_TIMESTAMP NOT NULL,
 		PRIMARY KEY  (id),
+		KEY idx_type (type),
 		KEY idx_entry_date (entry_date)
 	) {$charset_collate};";
 
 	dbDelta( $sql );
 	vpdl_seed_services_single();
+
+	$current_ver = defined( 'VPDL_VERSION' ) ? VPDL_VERSION : '1.0.0';
 
 	$defaults = array(
 		'vpdl_business_name'     => 'VOLUME PLANNING AND DEVELOPMENTS LIMITED',
@@ -220,12 +255,22 @@ function vpdl_install_single() {
 		'vpdl_email'             => 'vpdl.uk@gmail.com',
 		'vpdl_address'           => 'ESL Office 256B, 182-184 High Street North, London, England, E6 2JA',
 		'vpdl_reg_no'            => '08456916',
+		'vpdl_pi_insurance'      => 'Hiscox Insurance UK (Policy: PI-89210-UK)',
 		'vpdl_logo_url'          => '',
+		'vpdl_quote_terms'       => 'All professional fees are strictly excluding VAT unless stated otherwise. Quotation remains valid for 30 days from date of issuance. Payment milestones: 50% upon booking/site visit initiation, 50% upon drawing submission.',
 		'vpdl_bank_name'         => 'Barclays Bank UK PLC',
 		'vpdl_bank_account_name' => 'VOLUME PLANNING AND DEVELOPMENTS LIMITED',
 		'vpdl_bank_account_no'   => '83749201',
 		'vpdl_bank_sort_code'    => '20-04-15',
-		'vpdl_version'           => VPDL_VERSION,
+		'vpdl_bank_iban'         => '',
+		'vpdl_bank_swift'        => '',
+		'vpdl_scheme1_rate'      => 2250.00,
+		'vpdl_scheme1_desc'      => 'Basic construction skeleton, shell conversion, internal plasterboard ready for decorative trades.',
+		'vpdl_scheme2_rate'      => 2500.00,
+		'vpdl_scheme2_desc'      => 'Fully plastered and serviced shell that meets all planning, building regulations, and mortgage specs.',
+		'vpdl_scheme3_rate'      => 3500.00,
+		'vpdl_scheme3_desc'      => 'Turnkey full-finish solution including 1st/2nd fix electrics, gas heating, bathrooms, and high-spec flooring.',
+		'vpdl_version'           => $current_ver,
 	);
 
 	foreach ( $defaults as $key => $val ) {
@@ -265,8 +310,10 @@ function vpdl_seed_services_single() {
 	);
 
 	foreach ( $services as $s ) {
-		$exists = $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$table} WHERE code = %s", $s['code'] ) );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$exists = $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$table} WHERE category = %s AND code = %s", $s['category'], $s['code'] ) );
 		if ( ! $exists ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
 			$wpdb->insert( $table, $s, array( '%s', '%s', '%s', '%f' ) );
 		}
 	}
