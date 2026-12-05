@@ -306,6 +306,49 @@ function vpdl_build_quote_whatsapp_url( $quote, $customer = null ) {
 }
 
 /**
+ * Native WordPress PHPMailer SMTP Configuration (No third-party plugin required).
+ * Configure via wp-config.php constants or WordPress options:
+ * VPDL_SMTP_HOST, VPDL_SMTP_PORT, VPDL_SMTP_SECURE ('tls'|'ssl'|''), VPDL_SMTP_USER, VPDL_SMTP_PASS, VPDL_SMTP_FROM
+ *
+ * @param PHPMailer\PHPMailer\PHPMailer $phpmailer PHPMailer instance.
+ */
+add_action( 'phpmailer_init', 'vpdl_configure_native_smtp' );
+function vpdl_configure_native_smtp( $phpmailer ) {
+	$host   = defined( 'VPDL_SMTP_HOST' ) ? (string) VPDL_SMTP_HOST : (string) get_option( 'vpdl_smtp_host', '' );
+	$port   = defined( 'VPDL_SMTP_PORT' ) ? (int) VPDL_SMTP_PORT : (int) get_option( 'vpdl_smtp_port', 587 );
+	$secure = defined( 'VPDL_SMTP_SECURE' ) ? (string) VPDL_SMTP_SECURE : (string) get_option( 'vpdl_smtp_secure', 'tls' );
+	$user   = defined( 'VPDL_SMTP_USER' ) ? (string) VPDL_SMTP_USER : (string) get_option( 'vpdl_smtp_user', '' );
+	$pass   = defined( 'VPDL_SMTP_PASS' ) ? (string) VPDL_SMTP_PASS : (string) get_option( 'vpdl_smtp_pass', '' );
+	$from   = defined( 'VPDL_SMTP_FROM' ) ? (string) VPDL_SMTP_FROM : (string) get_option( 'vpdl_email', get_option( 'admin_email' ) );
+
+	if ( empty( $host ) ) {
+		return;
+	}
+
+	$phpmailer->isSMTP();
+	$phpmailer->Host       = $host;
+	$phpmailer->Port       = $port > 0 ? $port : 587;
+	$phpmailer->SMTPSecure = in_array( strtolower( $secure ), array( 'tls', 'ssl' ), true ) ? strtolower( $secure ) : '';
+
+	if ( ! empty( $user ) && ! empty( $pass ) ) {
+		$phpmailer->SMTPAuth = true;
+		$phpmailer->Username = $user;
+		$phpmailer->Password = $pass;
+	} else {
+		$phpmailer->SMTPAuth = false;
+	}
+
+	if ( ! empty( $from ) && is_email( $from ) ) {
+		$b_name = (string) get_option( 'vpdl_business_name', 'VOLUME PLANNING AND DEVELOPMENTS LIMITED' );
+		try {
+			$phpmailer->setFrom( $from, wp_specialchars_decode( $b_name, ENT_QUOTES ), false );
+		} catch ( Exception $e ) {
+			$phpmailer->From = $from;
+		}
+	}
+}
+
+/**
  * Capture last wp_mail error message for diagnostics.
  *
  * @param WP_Error $wp_error Mail error object.
@@ -1733,6 +1776,11 @@ function vpdl_handle_form_submissions() {
 			'bank_sort_code'    => array( 'opt' => 'vpdl_bank_sort_code', 'clean' => 'sanitize_text_field' ),
 			'bank_iban'         => array( 'opt' => 'vpdl_bank_iban', 'clean' => 'sanitize_text_field' ),
 			'bank_swift'        => array( 'opt' => 'vpdl_bank_swift', 'clean' => 'sanitize_text_field' ),
+			'smtp_host'         => array( 'opt' => 'vpdl_smtp_host', 'clean' => 'sanitize_text_field' ),
+			'smtp_port'         => array( 'opt' => 'vpdl_smtp_port', 'clean' => 'absint' ),
+			'smtp_secure'       => array( 'opt' => 'vpdl_smtp_secure', 'clean' => 'sanitize_text_field' ),
+			'smtp_user'         => array( 'opt' => 'vpdl_smtp_user', 'clean' => 'sanitize_text_field' ),
+			'smtp_pass'         => array( 'opt' => 'vpdl_smtp_pass', 'clean' => 'sanitize_text_field' ),
 		);
 		foreach ( $fields as $post_key => $cfg ) {
 			if ( isset( $_POST[ $post_key ] ) ) {
