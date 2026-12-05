@@ -4,35 +4,51 @@
  * File: views/quotes/page-edit.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! current_user_can( 'vpdl_create_quotes' ) && ! current_user_can( 'manage_options' ) ) {
+	wp_die( esc_html__( 'You do not have permission to edit quotations.', 'vpdl-management' ), 403 );
+}
+
+global $wpdb;
+if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
+	$wpdb = $GLOBALS['wpdb'] ?? null;
+}
+
+if ( ! is_object( $wpdb ) ) {
+	echo '<div class="vpdl-quotes-card vpdl-quotes-table-wrap"><p style="margin:0; color:#b91c1c; font-weight:600;">' . esc_html__( 'Database connection is unavailable.', 'vpdl-management' ) . '</p></div>';
+	return;
+}
+
+$t_quotes = ! empty( $t_quotes ) ? (string) $t_quotes : $wpdb->prefix . 'vpdl_quotations';
+$t_cust   = ! empty( $t_cust ) ? (string) $t_cust : $wpdb->prefix . 'vpdl_customers';
+$currency = ! empty( $currency ) ? (string) $currency : (string) get_option( 'vpdl_currency', '£' );
 $quote_id = isset( $_GET['quote_id'] ) ? absint( $_GET['quote_id'] ) : 0;
+$list_url = add_query_arg( array( 'page' => 'vpdl', 'view' => 'quotes', 'subview' => 'list', 'sub' => 'list' ), admin_url( 'admin.php' ) );
 
 // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 $quote_row = $quote_id > 0 ? $wpdb->get_row(
 	$wpdb->prepare(
-		"SELECT q.*, c.name AS customer_name 
-         FROM {$t_quotes} q 
-         LEFT JOIN {$t_cust} c ON q.customer_id = c.id 
+		"SELECT q.*, c.name AS customer_name
+         FROM {$t_quotes} q
+         LEFT JOIN {$t_cust} c ON q.customer_id = c.id
          WHERE q.id = %d",
 		$quote_id
 	)
 ) : null;
 // phpcs:enable
 
-$list_url = add_query_arg( 'sub', 'list', $base_url );
-
 if ( ! $quote_row ) :
 	?>
 	<div class="vpdl-quotes-card vpdl-quotes-table-wrap" style="text-align: center;">
 		<p style="color: var(--vpdl-text-muted); margin-bottom: 16px;"><?php esc_html_e( 'Requested quotation was not found.', 'vpdl-management' ); ?></p>
 		<a href="<?php echo esc_url( $list_url ); ?>" class="vpdl-quotes-btn-view" style="text-decoration: none; display: inline-flex; padding: 8px 16px;">
-			<?php echo vpdl_get_svg( 'arrow_left', '', 14 ); ?>
+			<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'arrow_left', '', 14 ) : ''; ?>
 			<span><?php esc_html_e( 'Back to Quotations', 'vpdl-management' ); ?></span>
 		</a>
 	</div>
@@ -54,14 +70,14 @@ $curr_status = ! empty( $quote_row->status ) ? (string) $quote_row->status : 'Dr
 			</p>
 		</div>
 		<a href="<?php echo esc_url( $list_url ); ?>" class="vpdl-quotes-btn-view" style="text-decoration: none; padding: 8px 14px;">
-			<?php echo vpdl_get_svg( 'arrow_left', '', 14 ); ?>
+			<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'arrow_left', '', 14 ) : ''; ?>
 			<span><?php esc_html_e( 'Back to Quotations', 'vpdl-management' ); ?></span>
 		</a>
 	</div>
 
-	<form method="POST" action="<?php echo esc_url( admin_url( 'admin.php?page=vpdl' ) ); ?>">
+	<form method="POST" action="<?php echo esc_url( admin_url( 'admin.php?page=vpdl&view=quotes' ) ); ?>">
 		<?php wp_nonce_field( 'vpdl_secure_action', 'vpdl_action_nonce' ); ?>
-		<input type="hidden" name="vpdl_action" value="update_quote_details">
+		<input type="hidden" name="vpdl_action" value="update_quotation">
 		<input type="hidden" name="quote_id" value="<?php echo esc_attr( (string) $quote_row->id ); ?>">
 
 		<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 20px;">
@@ -85,7 +101,7 @@ $curr_status = ! empty( $quote_row->status ) ? (string) $quote_row->status : 'Dr
 				<span><?php esc_html_e( 'Cancel', 'vpdl-management' ); ?></span>
 			</a>
 			<button type="submit" style="height: 40px; padding: 0 24px; font-weight: 700; background: var(--vpdl-accent); color: #ffffff; border: none; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
-				<?php echo vpdl_get_svg( 'check', '', 15 ); ?>
+				<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'check', '', 15 ) : ''; ?>
 				<span><?php esc_html_e( 'Save Changes', 'vpdl-management' ); ?></span>
 			</button>
 		</div>

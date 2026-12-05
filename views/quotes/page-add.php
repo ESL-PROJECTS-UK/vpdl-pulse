@@ -4,15 +4,36 @@
  * File: views/quotes/page-add.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! current_user_can( 'vpdl_create_quotes' ) && ! current_user_can( 'manage_options' ) ) {
+	wp_die( esc_html__( 'You do not have permission to create quotations.', 'vpdl-management' ), 403 );
+}
+
+global $wpdb;
+if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
+	$wpdb = $GLOBALS['wpdb'] ?? null;
+}
+
+if ( ! is_object( $wpdb ) ) {
+	echo '<div class="vpdl-quotes-card vpdl-quotes-form-card"><p style="margin:0; color:#b91c1c; font-weight:600;">' . esc_html__( 'Database connection is unavailable.', 'vpdl-management' ) . '</p></div>';
+	return;
+}
+
+$t_cust             = ! empty( $t_cust ) ? (string) $t_cust : $wpdb->prefix . 'vpdl_customers';
+$currency           = ! empty( $currency ) ? (string) $currency : (string) get_option( 'vpdl_currency', '£' );
+$base_url           = ! empty( $base_url ) ? (string) $base_url : admin_url( 'admin.php?page=vpdl&view=quotes' );
+$preset_customer_id = isset( $preset_customer_id ) ? absint( $preset_customer_id ) : ( isset( $_GET['customer_id'] ) ? absint( $_GET['customer_id'] ) : 0 );
+$back_url           = add_query_arg( array( 'page' => 'vpdl', 'view' => 'quotes', 'subview' => 'list', 'sub' => 'list' ), admin_url( 'admin.php' ) );
+
 // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 $customers = $wpdb->get_results( "SELECT id, name, phone, postcode FROM {$t_cust} ORDER BY name ASC" );
+$customers = is_array( $customers ) ? $customers : array();
 ?>
 
 <div class="vpdl-quotes-card vpdl-quotes-form-card">
@@ -25,15 +46,16 @@ $customers = $wpdb->get_results( "SELECT id, name, phone, postcode FROM {$t_cust
 				<?php esc_html_e( 'Issue an itemized fee or works proposal with automatic VAT calculation and public share token.', 'vpdl-management' ); ?>
 			</p>
 		</div>
-		<a href="<?php echo esc_url( add_query_arg( 'sub', 'list', $base_url ) ); ?>" class="vpdl-quotes-btn-view" style="text-decoration: none; padding: 8px 14px;">
-			<?php echo vpdl_get_svg( 'arrow_left', '', 14 ); ?>
+		<a href="<?php echo esc_url( $back_url ); ?>" class="vpdl-quotes-btn-view" style="text-decoration: none; padding: 8px 14px;">
+			<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'arrow_left', '', 14 ) : ''; ?>
 			<span><?php esc_html_e( 'Back to Quotations', 'vpdl-management' ); ?></span>
 		</a>
 	</div>
 
-	<form method="POST" action="<?php echo esc_url( admin_url( 'admin.php?page=vpdl' ) ); ?>">
+	<form method="POST" action="<?php echo esc_url( admin_url( 'admin.php?page=vpdl&view=quotes' ) ); ?>" id="vpdlCreateQuoteForm">
 		<?php wp_nonce_field( 'vpdl_secure_action', 'vpdl_action_nonce' ); ?>
 		<input type="hidden" name="vpdl_action" value="create_quotation">
+		<input type="hidden" name="return_view" value="quotes">
 
 		<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 16px;">
 			<div>
@@ -41,8 +63,17 @@ $customers = $wpdb->get_results( "SELECT id, name, phone, postcode FROM {$t_cust
 				<select name="customer_id" id="vpdl_quote_customer_id" required style="width: 100%; padding: 9px 12px;">
 					<option value=""><?php esc_html_e( '-- Choose Client --', 'vpdl-management' ); ?></option>
 					<?php foreach ( $customers as $c ) : ?>
+						<?php
+						$c_label = (string) $c->name;
+						if ( ! empty( $c->phone ) ) {
+							$c_label .= ' (' . (string) $c->phone . ')';
+						}
+						if ( ! empty( $c->postcode ) ) {
+							$c_label .= ' - ' . (string) $c->postcode;
+						}
+						?>
 						<option value="<?php echo esc_attr( (string) $c->id ); ?>" <?php selected( $preset_customer_id, (int) $c->id ); ?>>
-							<?php echo esc_html( (string) $c->name . ' (' . (string) $c->phone . ')' . ( ! empty( $c->postcode ) ? ' - ' . (string) $c->postcode : '' ) ); ?>
+							<?php echo esc_html( $c_label ); ?>
 						</option>
 					<?php endforeach; ?>
 				</select>
@@ -65,19 +96,39 @@ $customers = $wpdb->get_results( "SELECT id, name, phone, postcode FROM {$t_cust
 			</div>
 			<div style="display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px;">
 				<input type="text" name="items[0][description]" required placeholder="<?php esc_attr_e( 'e.g. Planning & Structural Design Package', 'vpdl-management' ); ?>" style="padding: 9px 12px;">
-				<input type="number" step="1" min="1" name="items[0][quantity]" value="1" required style="padding: 9px 12px; font-family: monospace;">
-				<input type="number" step="0.01" min="0" name="items[0][unit_price]" value="0.00" required style="padding: 9px 12px; font-family: monospace;">
+				<input type="number" step="0.01" min="0.01" name="items[0][quantity]" id="vpdl_quote_item_qty" value="1" required style="padding: 9px 12px; font-family: monospace;">
+				<input type="number" step="0.01" min="0" name="items[0][unit_price]" id="vpdl_quote_item_price" value="0.00" required style="padding: 9px 12px; font-family: monospace;">
 			</div>
 		</div>
 
 		<div style="display: flex; gap: 10px; justify-content: flex-end;">
-			<a href="<?php echo esc_url( add_query_arg( 'sub', 'list', $base_url ) ); ?>" class="vpdl-quotes-btn-view" style="text-decoration: none; padding: 9px 18px;">
+			<a href="<?php echo esc_url( $back_url ); ?>" class="vpdl-quotes-btn-view" style="text-decoration: none; padding: 9px 18px;">
 				<span><?php esc_html_e( 'Cancel', 'vpdl-management' ); ?></span>
 			</a>
 			<button type="submit" style="height: 40px; padding: 0 24px; font-weight: 700; background: var(--vpdl-accent); color: #ffffff; border: none; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
-				<?php echo vpdl_get_svg( 'check', '', 15 ); ?>
+				<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'check', '', 15 ) : ''; ?>
 				<span><?php esc_html_e( 'Generate Quotation', 'vpdl-management' ); ?></span>
 			</button>
 		</div>
 	</form>
 </div>
+
+<script>
+(function() {
+	var qtyEl = document.getElementById('vpdl_quote_item_qty');
+	var priceEl = document.getElementById('vpdl_quote_item_price');
+	var subEl = document.getElementById('vpdl_quote_subtotal');
+	if (!qtyEl || !priceEl || !subEl) return;
+
+	function syncSubtotalFromItem() {
+		var qty = parseFloat(qtyEl.value) || 0;
+		var price = parseFloat(priceEl.value) || 0;
+		if (qty > 0 && price > 0) {
+			subEl.value = (qty * price).toFixed(2);
+		}
+	}
+
+	qtyEl.addEventListener('input', syncSubtotalFromItem);
+	priceEl.addEventListener('input', syncSubtotalFromItem);
+})();
+</script>
