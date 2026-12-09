@@ -35,7 +35,7 @@ $tiles = array(
 
 $force_refresh = isset( $_GET['pull_theme_data'] ) && '1' === sanitize_text_field( wp_unslash( $_GET['pull_theme_data'] ) );
 $theme_payload = function_exists( 'vpdl_fetch_data_from_theme' )
-	? vpdl_fetch_data_from_theme( '', $force_refresh )
+	? vpdl_fetch_data_from_theme( '', $force_refresh, 100 )
 	: new WP_Error( 'missing_helper', __( 'vpdl_fetch_data_from_theme() is not defined in plugin.', 'vpdl-management' ) );
 
 $refresh_url = add_query_arg(
@@ -46,6 +46,16 @@ $refresh_url = add_query_arg(
 	),
 	admin_url( 'admin.php' )
 );
+
+// Extract only pages from theme response for quick connection check.
+$theme_pages = array();
+if ( ! is_wp_error( $theme_payload ) && isset( $theme_payload['items'] ) && is_array( $theme_payload['items'] ) ) {
+	foreach ( $theme_payload['items'] as $row ) {
+		if ( isset( $row['type'] ) && 'page' === $row['type'] ) {
+			$theme_pages[] = $row;
+		}
+	}
+}
 ?>
 
 <div class="vpdl-dashboard-content" id="vpdlDashboardApp">
@@ -94,6 +104,37 @@ $refresh_url = add_query_arg(
 			height: 8px;
 			border-radius: 50%;
 			background: #34d399;
+		}
+		.vpdl-page-test-box {
+			background: var(--vpdl-card-bg);
+			border: 1px solid var(--vpdl-border-color);
+			border-left: 4px solid #0284c7;
+			border-radius: 12px;
+			padding: 18px 22px;
+			margin-bottom: 24px;
+			box-shadow: var(--vpdl-shadow-sm);
+		}
+		.vpdl-page-pills {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 8px;
+			margin-top: 12px;
+		}
+		.vpdl-page-pill {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			padding: 6px 12px;
+			border-radius: 999px;
+			font-size: 12.5px;
+			font-weight: 600;
+			background: rgba(2, 132, 199, 0.08);
+			border: 1px solid rgba(2, 132, 199, 0.25);
+			color: var(--vpdl-text-main);
+			text-decoration: none;
+		}
+		.vpdl-page-pill:hover {
+			background: rgba(2, 132, 199, 0.16);
 		}
 		.vpdl-matrix-grid {
 			display: grid;
@@ -179,6 +220,64 @@ $refresh_url = add_query_arg(
 		</div>
 	</div>
 
+	<!-- Quick Connection Test: All Theme Pages -->
+	<div class="vpdl-page-test-box" id="vpdlThemePagesTest">
+		<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+			<div>
+				<strong style="font-size:14px;">
+					<?php esc_html_e( 'Theme Pages Connection Check (planning.vpdl.co.uk)', 'vpdl-management' ); ?>
+				</strong>
+				<span style="font-size:12px; color:var(--vpdl-text-muted); margin-left:8px;">
+					<?php
+					if ( is_wp_error( $theme_payload ) ) {
+						esc_html_e( 'Status: Disconnected', 'vpdl-management' );
+					} else {
+						printf(
+							/* translators: %d: number of pages returned from theme */
+							esc_html__( 'Status: Connected · %d Page(s) Found', 'vpdl-management' ),
+							count( $theme_pages )
+						);
+					}
+					?>
+				</span>
+			</div>
+			<a href="<?php echo esc_url( $refresh_url ); ?>" class="button button-small">
+				<?php esc_html_e( 'Refresh Pages', 'vpdl-management' ); ?>
+			</a>
+		</div>
+
+		<?php if ( is_wp_error( $theme_payload ) ) : ?>
+			<p style="margin:10px 0 0 0; font-size:12.5px; color:#b91c1c; font-weight:600;">
+				<?php echo esc_html( $theme_payload->get_error_message() ); ?>
+			</p>
+		<?php elseif ( empty( $theme_pages ) ) : ?>
+			<p style="margin:10px 0 0 0; font-size:12.5px; color:var(--vpdl-text-muted);">
+				<?php esc_html_e( 'Connected, but no published pages were found on the theme site.', 'vpdl-management' ); ?>
+			</p>
+		<?php else : ?>
+			<div class="vpdl-page-pills">
+				<?php foreach ( $theme_pages as $pg ) : ?>
+					<?php
+					$pg_title = (string) ( $pg['title'] ?? __( '(Untitled Page)', 'vpdl-management' ) );
+					$pg_id    = absint( $pg['id'] ?? 0 );
+					$pg_link  = (string) ( $pg['permalink'] ?? '' );
+					?>
+					<?php if ( '' !== $pg_link ) : ?>
+						<a href="<?php echo esc_url( $pg_link ); ?>" target="_blank" rel="noopener noreferrer" class="vpdl-page-pill">
+							<span><?php echo esc_html( $pg_title ); ?></span>
+							<small style="opacity:0.65;">#<?php echo esc_html( (string) $pg_id ); ?></small>
+						</a>
+					<?php else : ?>
+						<span class="vpdl-page-pill">
+							<span><?php echo esc_html( $pg_title ); ?></span>
+							<small style="opacity:0.65;">#<?php echo esc_html( (string) $pg_id ); ?></small>
+						</span>
+					<?php endif; ?>
+				<?php endforeach; ?>
+			</div>
+		<?php endif; ?>
+	</div>
+
 	<div class="vpdl-matrix-grid">
 		<?php foreach ( $tiles as $tile ) : ?>
 			<?php
@@ -205,7 +304,7 @@ $refresh_url = add_query_arg(
 		<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
 			<div>
 				<h3 style="margin:0; font-size:17px; font-weight:700;">
-					<?php esc_html_e( 'Theme Content from planning.vpdl.com', 'vpdl-management' ); ?>
+					<?php esc_html_e( 'Theme Content from planning.vpdl.co.uk', 'vpdl-management' ); ?>
 				</h3>
 				<p style="margin:4px 0 0 0; font-size:13px; color:var(--vpdl-text-muted);">
 					<?php esc_html_e( 'Items returned from /wp-json/planning/v1/theme-data via custom REST bridge.', 'vpdl-management' ); ?>
@@ -224,7 +323,7 @@ $refresh_url = add_query_arg(
 		<?php else : ?>
 			<?php
 			$items        = ( isset( $theme_payload['items'] ) && is_array( $theme_payload['items'] ) ) ? $theme_payload['items'] : array();
-			$source_site  = (string) ( $theme_payload['source_site'] ?? 'https://planning.vpdl.com' );
+			$source_site  = (string) ( $theme_payload['source_site'] ?? 'https://planning.vpdl.co.uk' );
 			$active_theme = (string) ( $theme_payload['active_theme'] ?? '—' );
 			$fetched_at   = (string) ( $theme_payload['fetched_at'] ?? '—' );
 			?>
@@ -238,7 +337,7 @@ $refresh_url = add_query_arg(
 
 			<?php if ( empty( $items ) ) : ?>
 				<p style="margin:0; font-size:13.5px; color:var(--vpdl-text-muted);">
-					<?php esc_html_e( 'No published items returned from planning.vpdl.com.', 'vpdl-management' ); ?>
+					<?php esc_html_e( 'No published items returned from planning.vpdl.co.uk.', 'vpdl-management' ); ?>
 				</p>
 			<?php else : ?>
 				<div style="overflow-x:auto;">
