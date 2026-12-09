@@ -4,7 +4,7 @@
  * File: views/quotes/page-list.php
  *
  * @package VPDLManagement
- * @version 1.3.0
+ * @version 1.3.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -74,12 +74,12 @@ $vpdl_list_quote_wa_url = static function ( $quote, $currency, $b_name ) {
 	$encoded = rawurlencode( $text );
 	return ! empty( $digits )
 		? 'https://wa.me/' . $digits . '?text=' . $encoded
-		: 'https://api.whatsapp.com/send?text=' . $encoded;
+		: 'https://api.whatsapp.com/send?text=' . rawurlencode( $text );
 };
 ?>
 
 <div class="vpdl-q-card vpdl-q-clean-card">
-	<div class="vpdl-q-toolbar">
+	<div class="vpdl-q-toolbar vpdl-no-print">
 		<input
 			type="text"
 			id="vpdlQuoteSearch"
@@ -99,7 +99,7 @@ $vpdl_list_quote_wa_url = static function ( $quote, $currency, $b_name ) {
 					<th><?php esc_html_e( 'Client', 'vpdl-management' ); ?></th>
 					<th><?php esc_html_e( 'Total', 'vpdl-management' ); ?></th>
 					<th><?php esc_html_e( 'Status', 'vpdl-management' ); ?></th>
-					<th style="text-align:right;"><?php esc_html_e( 'Dispatch & View', 'vpdl-management' ); ?></th>
+					<th class="vpdl-no-print" style="text-align:right;"><?php esc_html_e( 'Dispatch & View', 'vpdl-management' ); ?></th>
 				</tr>
 			</thead>
 			<tbody>
@@ -138,7 +138,7 @@ $vpdl_list_quote_wa_url = static function ( $quote, $currency, $b_name ) {
 						$wa_url       = $vpdl_list_quote_wa_url( $q, $currency, $b_name );
 						$email_id     = 'vpdl_q_email_' . absint( $q->id );
 						?>
-						<tr class="vpdl-quotes-row">
+						<tr class="vpdl-quotes-row" style="break-inside: avoid;">
 							<td>
 								<span class="vpdl-q-mono-ref"><?php echo esc_html( (string) $q->quote_number ); ?></span>
 								<div class="vpdl-q-date-sub"><?php echo esc_html( substr( (string) $q->created_at, 0, 10 ) ); ?></div>
@@ -154,7 +154,7 @@ $vpdl_list_quote_wa_url = static function ( $quote, $currency, $b_name ) {
 									<?php echo esc_html( $st_val ); ?>
 								</span>
 							</td>
-							<td>
+							<td class="vpdl-no-print">
 								<div class="vpdl-q-clean-actions">
 									<a href="<?php echo esc_url( $view_url ); ?>" class="vpdl-q-btn vpdl-q-btn-primary-soft">
 										<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'eye', '', 13 ) : ''; ?>
@@ -180,7 +180,7 @@ $vpdl_list_quote_wa_url = static function ( $quote, $currency, $b_name ) {
 										<?php wp_nonce_field( 'vpdl_send_quote_email_action', 'vpdl_quote_email_nonce' ); ?>
 										<input type="hidden" name="action" value="vpdl_send_quote_email">
 										<input type="hidden" name="quote_id" value="<?php echo absint( $q->id ); ?>">
-										<input type="hidden" name="is_test_send" value="1">
+										<input type="hidden" name="is_test_send" value="0">
 										<label for="<?php echo esc_attr( $email_id ); ?>" class="screen-reader-text">
 											<?php esc_html_e( 'Recipient email', 'vpdl-management' ); ?>
 										</label>

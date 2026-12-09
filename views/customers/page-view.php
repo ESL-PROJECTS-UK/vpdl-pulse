@@ -4,7 +4,7 @@
  * File: views/customers/page-view.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -17,6 +17,8 @@ $cust_inquiries  = array();
 $cust_quotes     = array();
 $cust_invoices   = array();
 $cust_metrics    = null;
+$is_theme_client = false;
+$theme_permalink = '';
 
 // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 if ( $target_id > 0 ) {
@@ -36,6 +38,61 @@ if ( $target_id > 0 ) {
 				$target_id
 			)
 		);
+	} elseif ( function_exists( 'vpdl_fetch_data_from_theme' ) ) {
+		// Fallback: check if this ID matches a client record coming from planning.vpdl.co.uk
+		$theme_payload = vpdl_fetch_data_from_theme( '', false, 100 );
+		if ( ! is_wp_error( $theme_payload ) && is_array( $theme_payload ) ) {
+			$candidates = array();
+			foreach ( array( 'clients', 'users', 'leads' ) as $bucket ) {
+				if ( ! empty( $theme_payload[ $bucket ] ) && is_array( $theme_payload[ $bucket ] ) ) {
+					foreach ( $theme_payload[ $bucket ] as $entry ) {
+						if ( is_array( $entry ) ) {
+							$candidates[] = $entry;
+						}
+					}
+				}
+			}
+			if ( ! empty( $theme_payload['items'] ) && is_array( $theme_payload['items'] ) ) {
+				foreach ( $theme_payload['items'] as $item ) {
+					if ( ! is_array( $item ) ) {
+						continue;
+					}
+					$meta      = isset( $item['meta'] ) && is_array( $item['meta'] ) ? $item['meta'] : array();
+					$item_type = isset( $item['type'] ) ? sanitize_key( (string) $item['type'] ) : '';
+					if ( in_array( $item_type, array( 'client', 'clients', 'lead', 'leads', 'customer', 'customers' ), true ) || isset( $meta['client_name'] ) || isset( $meta['customer_name'] ) ) {
+						$candidates[] = array(
+							'id'           => $item['id'] ?? 0,
+							'name'         => $meta['client_name'] ?? ( $meta['customer_name'] ?? ( $item['title'] ?? '' ) ),
+							'email'        => $meta['client_email'] ?? ( $meta['email'] ?? '' ),
+							'phone'        => $meta['client_phone'] ?? ( $meta['phone'] ?? '' ),
+							'postcode'     => $meta['postcode'] ?? '',
+							'council_name' => $meta['council_name'] ?? ( $meta['council'] ?? '' ),
+							'site_address' => $meta['site_address'] ?? ( $meta['address'] ?? '' ),
+							'client_type'  => $meta['client_type'] ?? __( 'Theme Client', 'vpdl-management' ),
+							'permalink'    => $item['permalink'] ?? '',
+						);
+					}
+				}
+			}
+
+			foreach ( $candidates as $cand ) {
+				if ( (int) ( $cand['id'] ?? 0 ) === $target_id ) {
+					$single_customer = (object) array(
+						'id'           => (int) $cand['id'],
+						'name'         => (string) ( $cand['name'] ?? $cand['display_name'] ?? '' ),
+						'client_type'  => (string) ( $cand['client_type'] ?? __( 'Theme Client', 'vpdl-management' ) ),
+						'phone'        => (string) ( $cand['phone'] ?? '' ),
+						'email'        => (string) ( $cand['email'] ?? $cand['user_email'] ?? '' ),
+						'postcode'     => (string) ( $cand['postcode'] ?? '' ),
+						'council_name' => (string) ( $cand['council_name'] ?? '' ),
+						'site_address' => (string) ( $cand['site_address'] ?? '' ),
+					);
+					$is_theme_client = true;
+					$theme_permalink = (string) ( $cand['permalink'] ?? '' );
+					break;
+				}
+			}
+		}
 	}
 }
 // phpcs:enable
@@ -73,6 +130,9 @@ $clean_num  = preg_replace( '/[^0-9]/', '', $c_phone );
 				<h2 class="vpdl-dossier-name"><?php echo esc_html( $c_name ); ?></h2>
 				<div class="vpdl-dossier-meta">
 					<span><?php echo esc_html( $c_type ); ?></span>
+					<?php if ( $is_theme_client ) : ?>
+						<span class="vpdl-cust-pill"><?php esc_html_e( 'From Theme', 'vpdl-management' ); ?></span>
+					<?php endif; ?>
 					<span style="font-family: monospace; font-weight: 700; color: var(--vpdl-accent);">#VPDL-CUST-<?php echo esc_html( (string) $single_customer->id ); ?></span>
 					<?php if ( ! empty( $c_council ) ) : ?>
 						<span><?php esc_html_e( 'LPA:', 'vpdl-management' ); ?> <strong><?php echo esc_html( $c_council ); ?></strong></span>
@@ -82,20 +142,29 @@ $clean_num  = preg_replace( '/[^0-9]/', '', $c_phone );
 		</div>
 
 		<div class="vpdl-dossier-actions">
-			<a href="<?php echo esc_url( admin_url( 'admin.php?page=vpdl&view=schemes&tab=builder&customer_id=' . absint( $single_customer->id ) ) ); ?>" class="vpdl-cust-action-btn vpdl-btn-view">
-				<?php echo vpdl_get_svg( 'plus', '', 14 ); ?>
-				<span><?php esc_html_e( 'New Quotation', 'vpdl-management' ); ?></span>
-			</a>
+			<?php if ( ! $is_theme_client ) : ?>
+				<a href="<?php echo esc_url( admin_url( 'admin.php?page=vpdl&view=schemes&tab=builder&customer_id=' . absint( $single_customer->id ) ) ); ?>" class="vpdl-cust-action-btn vpdl-btn-view">
+					<?php echo vpdl_get_svg( 'plus', '', 14 ); ?>
+					<span><?php esc_html_e( 'New Quotation', 'vpdl-management' ); ?></span>
+				</a>
+			<?php elseif ( ! empty( $theme_permalink ) ) : ?>
+				<a href="<?php echo esc_url( $theme_permalink ); ?>" target="_blank" rel="noopener noreferrer" class="vpdl-cust-action-btn vpdl-btn-view">
+					<?php echo vpdl_get_svg( 'eye', '', 14 ); ?>
+					<span><?php esc_html_e( 'View on Theme', 'vpdl-management' ); ?></span>
+				</a>
+			<?php endif; ?>
 			<?php if ( ! empty( $clean_num ) ) : ?>
 				<a href="https://wa.me/<?php echo esc_attr( $clean_num ); ?>" target="_blank" rel="noopener noreferrer" class="vpdl-cust-action-btn" style="background: rgba(16, 185, 129, 0.1); color: #10b981; border-color: rgba(16, 185, 129, 0.2); padding: 8px 14px;">
 					<?php echo vpdl_get_svg( 'whatsapp', '', 14 ); ?>
 					<span><?php esc_html_e( 'WhatsApp Direct', 'vpdl-management' ); ?></span>
 				</a>
 			<?php endif; ?>
-			<a href="<?php echo esc_url( add_query_arg( array( 'sub' => 'edit', 'customer_id' => $single_customer->id ), $base_url ) ); ?>" class="vpdl-cust-action-btn vpdl-btn-edit">
-				<?php echo vpdl_get_svg( 'edit', '', 14 ); ?>
-				<span><?php esc_html_e( 'Edit Profile', 'vpdl-management' ); ?></span>
-			</a>
+			<?php if ( ! $is_theme_client ) : ?>
+				<a href="<?php echo esc_url( add_query_arg( array( 'sub' => 'edit', 'customer_id' => $single_customer->id ), $base_url ) ); ?>" class="vpdl-cust-action-btn vpdl-btn-edit">
+					<?php echo vpdl_get_svg( 'edit', '', 14 ); ?>
+					<span><?php esc_html_e( 'Edit Profile', 'vpdl-management' ); ?></span>
+				</a>
+			<?php endif; ?>
 			<a href="<?php echo esc_url( add_query_arg( 'sub', 'list', $base_url ) ); ?>" class="vpdl-cust-action-btn" style="background: var(--vpdl-accent); color: #ffffff; padding: 8px 16px;">
 				<?php echo vpdl_get_svg( 'arrow_left', '', 14 ); ?>
 				<span><?php esc_html_e( 'Back to Directory', 'vpdl-management' ); ?></span>

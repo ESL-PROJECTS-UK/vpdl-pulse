@@ -4,7 +4,7 @@
  * File: views/pipeline/page-add.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -22,7 +22,7 @@ $consultants = get_users( array( 'role__in' => array( 'administrator', 'vpdl_man
 ?>
 
 <div class="vpdl-pipe-panel" style="padding: 26px; max-width: 780px; margin: 0 auto;">
-	<div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--vpdl-border-color); padding-bottom: 14px; margin-bottom: 20px;">
+	<div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--vpdl-border-color); padding-bottom: 14px; margin-bottom: 20px; gap: 12px; flex-wrap: wrap;">
 		<div>
 			<h3 style="margin: 0; font-size: 16px; font-weight: 800; color: var(--vpdl-text-main);">
 				<?php esc_html_e( 'Log New Project Enquiry into Pipeline', 'vpdl-management' ); ?>
@@ -52,6 +52,12 @@ $consultants = get_users( array( 'role__in' => array( 'administrator', 'vpdl_man
 						</option>
 					<?php endforeach; ?>
 				</select>
+				<?php if ( empty( $customers ) ) : ?>
+					<div style="font-size: 11.5px; margin-top: 6px; color: #ef4444;">
+						<?php esc_html_e( 'No clients found.', 'vpdl-management' ); ?>
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=vpdl&view=customers' ) ); ?>" style="color: var(--vpdl-accent); font-weight: 700;"><?php esc_html_e( 'Register a client first', 'vpdl-management' ); ?></a>
+					</div>
+				<?php endif; ?>
 			</div>
 
 			<div>

@@ -1,10 +1,10 @@
 <?php
 /**
- * Invoices Page 3: Individual VAT Invoice Dossier & BACS Remittance View
+ * Invoices Page 3: Individual VAT Invoice Dossier & Print-Ready A4 Layout
  * File: views/invoices/page-view.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.2.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -31,7 +31,7 @@ $list_url = add_query_arg( 'sub', 'list', $base_url );
 
 if ( ! $inv_row ) :
 	?>
-	<div class="vpdl-inv-card vpdl-inv-table-wrap" style="text-align: center;">
+	<div class="vpdl-inv-card vpdl-inv-table-wrap" style="text-align: center; padding: 32px;">
 		<p style="color: var(--vpdl-text-muted); margin-bottom: 16px;"><?php esc_html_e( 'Requested invoice record was not found.', 'vpdl-management' ); ?></p>
 		<a href="<?php echo esc_url( $list_url ); ?>" class="vpdl-inv-btn-view" style="text-decoration: none; display: inline-flex; padding: 8px 16px;">
 			<?php echo vpdl_get_svg( 'arrow_left', '', 14 ); ?>
@@ -42,125 +42,491 @@ if ( ! $inv_row ) :
 	return;
 endif;
 
+$logo_url = ! empty( $logo_url ) ? (string) $logo_url : ( function_exists( 'vpdl_get_company_logo_url' ) ? vpdl_get_company_logo_url() : 'https://pulse.vpdl.co.uk/wp-content/uploads/2026/12/logo.png' );
+if ( empty( $logo_url ) ) {
+	$logo_url = 'https://pulse.vpdl.co.uk/wp-content/uploads/2026/12/logo.png';
+}
+
+$company_tag = (string) get_option( 'vpdl_company_tag', 'Civil, Structural & Architectural Engineering Consultancy' );
 $items       = json_decode( (string) $inv_row->items_json, true );
 $items       = is_array( $items ) ? $items : array();
 $client_name = ! empty( $inv_row->customer_name ) ? (string) $inv_row->customer_name : __( 'Unknown Client', 'vpdl-management' );
+$issue_date  = ! empty( $inv_row->created_at ) ? substr( (string) $inv_row->created_at, 0, 10 ) : current_time( 'Y-m-d' );
+$pay_status  = ! empty( $inv_row->payment_status ) ? (string) $inv_row->payment_status : 'Unpaid';
+$is_paid     = ( 'paid' === strtolower( $pay_status ) );
+
 $public_url  = ! empty( $inv_row->access_token ) ? home_url( '?vpdl_view=invoice&token=' . rawurlencode( (string) $inv_row->access_token ) ) : '';
 $receipt_url = ! empty( $inv_row->receipt_token ) ? home_url( '?vpdl_view=receipt&token=' . rawurlencode( (string) $inv_row->receipt_token ) ) : '';
 $edit_url    = add_query_arg( array( 'sub' => 'edit', 'invoice_id' => absint( $inv_row->id ) ), $base_url );
 ?>
 
-<div class="vpdl-inv-card vpdl-inv-form-card" style="max-width: 880px; margin: 0 auto;">
+<style>
+	.vpdl-inv-doc-actionbar {
+		max-width: 920px;
+		margin: 0 auto 16px auto;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 10px;
+	}
+	.vpdl-inv-doc-sheet {
+		max-width: 920px;
+		margin: 0 auto;
+		background: var(--vpdl-card-bg);
+		border: 1px solid var(--vpdl-border-color);
+		border-radius: 14px;
+		padding: 36px 40px;
+		box-shadow: var(--vpdl-shadow-sm);
+		color: var(--vpdl-text-main);
+		box-sizing: border-box;
+	}
+	.vpdl-inv-top-banner {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-start;
+		gap: 20px;
+		padding-bottom: 22px;
+		border-bottom: 2px solid #0284c7;
+		margin-bottom: 24px;
+	}
+	.vpdl-inv-brand-col {
+		display: flex;
+		align-items: flex-start;
+		gap: 14px;
+		flex: 1 1 56%;
+		min-width: 0;
+	}
+	.vpdl-inv-logo {
+		max-height: 58px;
+		max-width: 135px;
+		width: auto;
+		object-fit: contain;
+		display: block;
+		flex-shrink: 0;
+	}
+	.vpdl-inv-biz-title {
+		font-size: 15.5px;
+		font-weight: 800;
+		letter-spacing: 0.2px;
+		color: var(--vpdl-text-main);
+		margin: 0 0 4px 0;
+		line-height: 1.3;
+	}
+	.vpdl-inv-biz-tag {
+		font-size: 11px;
+		color: var(--vpdl-text-muted);
+		margin-bottom: 6px;
+		line-height: 1.4;
+	}
+	.vpdl-inv-biz-meta {
+		font-size: 10.5px;
+		color: var(--vpdl-text-muted);
+		line-height: 1.55;
+	}
+	.vpdl-inv-title-col {
+		text-align: right;
+		flex: 0 0 auto;
+		min-width: 215px;
+	}
+	.vpdl-inv-type-label {
+		font-size: 22px;
+		font-weight: 900;
+		letter-spacing: 0.8px;
+		color: #0284c7;
+		text-transform: uppercase;
+		margin: 0 0 8px 0;
+		line-height: 1.1;
+	}
+	.vpdl-inv-ref-table {
+		margin-left: auto;
+		border-collapse: collapse;
+		font-size: 11.5px;
+	}
+	.vpdl-inv-ref-table td {
+		padding: 3px 0 3px 10px;
+		white-space: nowrap;
+	}
+	.vpdl-inv-ref-table td:first-child {
+		color: var(--vpdl-text-muted);
+		font-weight: 600;
+		text-align: right;
+	}
+	.vpdl-inv-ref-table td:last-child {
+		font-weight: 700;
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		text-align: right;
+	}
+	.vpdl-inv-info-grid {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 18px;
+		margin-bottom: 24px;
+	}
+	.vpdl-inv-info-box {
+		border: 1px solid var(--vpdl-border-color);
+		border-radius: 10px;
+		padding: 15px 18px;
+		background: rgba(2, 132, 199, 0.025);
+	}
+	.vpdl-inv-box-heading {
+		font-size: 10px;
+		font-weight: 800;
+		text-transform: uppercase;
+		letter-spacing: 0.7px;
+		color: #0284c7;
+		margin-bottom: 8px;
+		border-bottom: 1px solid var(--vpdl-border-color);
+		padding-bottom: 5px;
+	}
+	.vpdl-inv-client-name {
+		font-size: 14.5px;
+		font-weight: 800;
+		margin-bottom: 5px;
+		line-height: 1.35;
+	}
+	.vpdl-inv-box-line {
+		font-size: 12px;
+		color: var(--vpdl-text-muted);
+		line-height: 1.6;
+	}
+	.vpdl-inv-line-table {
+		width: 100%;
+		border-collapse: collapse;
+		margin-bottom: 24px;
+		font-size: 12.5px;
+	}
+	.vpdl-inv-line-table thead th {
+		background: #0f172a;
+		color: #ffffff;
+		font-size: 10.5px;
+		font-weight: 700;
+		text-transform: uppercase;
+		letter-spacing: 0.5px;
+		padding: 10px 12px;
+	}
+	.vpdl-inv-line-table thead th:first-child { border-top-left-radius: 6px; }
+	.vpdl-inv-line-table thead th:last-child { border-top-right-radius: 6px; }
+	.vpdl-inv-line-table tbody td {
+		padding: 11px 12px;
+		border-bottom: 1px solid var(--vpdl-border-color);
+		vertical-align: top;
+	}
+	.vpdl-inv-line-table tbody tr:nth-child(even) {
+		background: rgba(148, 163, 184, 0.04);
+	}
+	.vpdl-inv-summary-wrap {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-start;
+		gap: 20px;
+		margin-bottom: 20px;
+	}
+	.vpdl-inv-note-box {
+		flex: 1 1 auto;
+		font-size: 11.5px;
+		color: var(--vpdl-text-muted);
+		line-height: 1.6;
+		padding: 13px 15px;
+		border-radius: 8px;
+		border: 1px dashed var(--vpdl-border-color);
+	}
+	.vpdl-inv-totals-card {
+		flex: 0 0 280px;
+		border: 1px solid var(--vpdl-border-color);
+		border-radius: 8px;
+		overflow: hidden;
+	}
+	.vpdl-inv-tot-row {
+		display: flex;
+		justify-content: space-between;
+		padding: 9px 14px;
+		font-size: 12.5px;
+		border-bottom: 1px solid var(--vpdl-border-color);
+	}
+	.vpdl-inv-tot-row span:last-child {
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-weight: 700;
+	}
+	.vpdl-inv-tot-grand {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		padding: 12px 14px;
+		background: <?php echo $is_paid ? '#10b981' : '#0284c7'; ?>;
+		color: #ffffff;
+		font-size: 14px;
+		font-weight: 800;
+	}
+	.vpdl-inv-tot-grand span:last-child {
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 15px;
+	}
 
-	<div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--vpdl-border-color); padding-bottom: 16px; margin-bottom: 20px; gap: 12px; flex-wrap: wrap;">
-		<div>
-			<h3 style="margin: 0; font-size: 18px; font-weight: 800; color: var(--vpdl-text-main);"><?php echo esc_html( $business_name ); ?></h3>
-			<div style="font-size: 12px; color: var(--vpdl-text-muted); margin-top: 3px;">
-				<?php esc_html_e( 'CRN:', 'vpdl-management' ); ?> <strong><?php echo esc_html( $reg_no ); ?></strong>
-				<?php if ( ! empty( $vat_number ) ) : ?> | <?php esc_html_e( 'VAT:', 'vpdl-management' ); ?> <strong><?php echo esc_html( $vat_number ); ?></strong><?php endif; ?>
+	@media print {
+		@page {
+			size: A4 portrait;
+			margin: 14mm 14mm 14mm 14mm;
+		}
+		* {
+			-webkit-print-color-adjust: exact !important;
+			print-color-adjust: exact !important;
+		}
+		.vpdl-inv-doc-sheet {
+			max-width: 100% !important;
+			width: 100% !important;
+			border: none !important;
+			border-radius: 0 !important;
+			box-shadow: none !important;
+			padding: 4mm 6mm !important;
+			margin: 0 !important;
+			background: #ffffff !important;
+			color: #0f172a !important;
+		}
+		.vpdl-inv-biz-title, .vpdl-inv-client-name {
+			color: #0f172a !important;
+		}
+		.vpdl-inv-biz-tag, .vpdl-inv-biz-meta, .vpdl-inv-box-line, .vpdl-inv-note-box {
+			color: #475569 !important;
+		}
+		.vpdl-inv-info-box {
+			background: #f8fafc !important;
+			border: 1px solid #cbd5e1 !important;
+			break-inside: avoid;
+		}
+		.vpdl-inv-line-table thead th {
+			background: #0f172a !important;
+			color: #ffffff !important;
+		}
+		.vpdl-inv-line-table tbody td {
+			border-bottom: 1px solid #e2e8f0 !important;
+		}
+		.vpdl-inv-summary-wrap {
+			break-inside: avoid;
+		}
+		.vpdl-inv-totals-card {
+			flex: 0 0 255px !important;
+			border: 1px solid #cbd5e1 !important;
+		}
+	}
+</style>
+
+<!-- Screen Action Bar (Hidden in Print/PDF) -->
+<div class="vpdl-inv-doc-actionbar vpdl-no-print">
+	<a href="<?php echo esc_url( $list_url ); ?>" class="vpdl-inv-btn-view" style="text-decoration: none; padding: 8px 14px;">
+		<?php echo vpdl_get_svg( 'arrow_left', '', 14 ); ?>
+		<span><?php esc_html_e( 'Back to Invoices', 'vpdl-management' ); ?></span>
+	</a>
+
+	<div style="display: flex; gap: 8px; flex-wrap: wrap;">
+		<?php if ( ! empty( $receipt_url ) ) : ?>
+			<a href="<?php echo esc_url( $receipt_url ); ?>" target="_blank" rel="noopener noreferrer" class="vpdl-inv-btn-view" style="text-decoration: none; padding: 8px 14px; color: #10b981; border-color: rgba(16, 185, 129, 0.3);">
+				<?php echo vpdl_get_svg( 'receipt', '', 14 ); ?>
+				<span><?php esc_html_e( 'View Paid Receipt', 'vpdl-management' ); ?></span>
+			</a>
+		<?php endif; ?>
+
+		<a href="<?php echo esc_url( $edit_url ); ?>" class="vpdl-inv-btn-view" style="text-decoration: none; padding: 8px 14px;">
+			<?php echo vpdl_get_svg( 'edit', '', 14 ); ?>
+			<span><?php esc_html_e( 'Edit / Settle', 'vpdl-management' ); ?></span>
+		</a>
+
+		<button type="button" data-action="print-window" onclick="window.print()" style="height: 36px; padding: 0 16px; font-size: 12.5px; font-weight: 700; background: var(--vpdl-accent); color: #ffffff; border: none; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+			<?php echo vpdl_get_svg( 'printer', '', 14 ); ?>
+			<span><?php esc_html_e( 'Print / Save PDF', 'vpdl-management' ); ?></span>
+		</button>
+	</div>
+</div>
+
+<!-- Print-Ready A4 VAT Invoice Sheet -->
+<div class="vpdl-inv-doc-sheet">
+	<!-- Document Header -->
+	<div class="vpdl-inv-top-banner">
+		<div class="vpdl-inv-brand-col">
+			<?php if ( ! empty( $logo_url ) ) : ?>
+				<img src="<?php echo esc_url( $logo_url ); ?>" alt="<?php echo esc_attr( $business_name ); ?>" class="vpdl-inv-logo">
+			<?php endif; ?>
+			<div>
+				<h2 class="vpdl-inv-biz-title"><?php echo esc_html( $business_name ); ?></h2>
+				<?php if ( ! empty( $company_tag ) ) : ?>
+					<div class="vpdl-inv-biz-tag"><?php echo esc_html( $company_tag ); ?></div>
+				<?php endif; ?>
+				<div class="vpdl-inv-biz-meta">
+					<?php if ( ! empty( $b_address ) ) : ?>
+						<div><?php echo esc_html( $b_address ); ?></div>
+					<?php endif; ?>
+					<div>
+						<?php if ( ! empty( $b_phone ) ) : ?>
+							<span><?php esc_html_e( 'Tel:', 'vpdl-management' ); ?> <?php echo esc_html( $b_phone ); ?></span>
+						<?php endif; ?>
+						<?php if ( ! empty( $b_email ) ) : ?>
+							<?php echo ! empty( $b_phone ) ? ' &bull; ' : ''; ?>
+							<span><?php echo esc_html( $b_email ); ?></span>
+						<?php endif; ?>
+					</div>
+					<div>
+						<?php if ( ! empty( $reg_no ) ) : ?>
+							<span><?php esc_html_e( 'Company Reg:', 'vpdl-management' ); ?> <strong><?php echo esc_html( $reg_no ); ?></strong></span>
+						<?php endif; ?>
+						<?php if ( ! empty( $vat_number ) ) : ?>
+							<?php echo ! empty( $reg_no ) ? ' &bull; ' : ''; ?>
+							<span><?php esc_html_e( 'VAT No:', 'vpdl-management' ); ?> <strong><?php echo esc_html( $vat_number ); ?></strong></span>
+						<?php endif; ?>
+					</div>
+				</div>
 			</div>
 		</div>
 
-		<div style="display: flex; gap: 8px; flex-wrap: wrap;" class="vpdl-no-print">
-			<?php if ( ! empty( $receipt_url ) ) : ?>
-				<a href="<?php echo esc_url( $receipt_url ); ?>" target="_blank" rel="noopener noreferrer" class="vpdl-inv-btn-view" style="text-decoration: none; padding: 8px 14px; color: #10b981; border-color: rgba(16, 185, 129, 0.3);">
-					<?php echo vpdl_get_svg( 'receipt', '', 14 ); ?>
-					<span><?php esc_html_e( 'View Receipt', 'vpdl-management' ); ?></span>
-				</a>
-			<?php endif; ?>
-			<a href="<?php echo esc_url( $edit_url ); ?>" class="vpdl-inv-btn-view" style="text-decoration: none; padding: 8px 14px;">
-				<?php echo vpdl_get_svg( 'edit', '', 14 ); ?>
-				<span><?php esc_html_e( 'Edit / Settle', 'vpdl-management' ); ?></span>
-			</a>
-			<button type="button" data-action="print-window" style="height: 36px; padding: 0 16px; font-size: 12.5px; font-weight: 700; background: var(--vpdl-accent); color: #ffffff; border: none; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
-				<?php echo vpdl_get_svg( 'printer', '', 14 ); ?>
-				<span><?php esc_html_e( 'Print / PDF', 'vpdl-management' ); ?></span>
-			</button>
-			<a href="<?php echo esc_url( $list_url ); ?>" class="vpdl-inv-btn-view" style="text-decoration: none; padding: 8px 14px;">
-				<?php echo vpdl_get_svg( 'arrow_left', '', 14 ); ?>
-				<span><?php esc_html_e( 'Back to Invoices', 'vpdl-management' ); ?></span>
-			</a>
-		</div>
-	</div>
-
-	<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-wrap: wrap; gap: 10px;">
-		<span style="font-size: 12px; font-weight: 800; color: #0284c7; background: rgba(2, 132, 199, 0.1); padding: 5px 12px; border-radius: 6px; text-transform: uppercase;">
-			<?php printf( esc_html__( 'VAT Invoice • %s', 'vpdl-management' ), esc_html( (string) $inv_row->payment_status ) ); ?>
-		</span>
-		<div style="font-size: 13px; font-family: monospace; font-weight: 800; color: #0284c7;">
-			<?php echo esc_html( (string) $inv_row->invoice_number ); ?>
-		</div>
-	</div>
-
-	<div class="vpdl-modal-meta-grid">
-		<div class="vpdl-modal-box">
-			<strong class="vpdl-modal-box-title"><?php esc_html_e( 'Billed To (Client)', 'vpdl-management' ); ?></strong>
-			<div style="font-weight: 800; font-size: 13.5px; color: #0f172a;"><?php echo esc_html( $client_name ); ?></div>
-			<div style="font-family: monospace; font-size: 12px; margin-top: 2px;"><?php echo esc_html( (string) $inv_row->customer_phone ); ?></div>
-			<div style="font-size: 11.5px; color: #64748b; margin-top: 2px;"><?php echo esc_html( (string) $inv_row->customer_email ); ?></div>
-		</div>
-
-		<div class="vpdl-modal-box">
-			<strong class="vpdl-modal-box-title"><?php esc_html_e( 'BACS Remittance Details', 'vpdl-management' ); ?></strong>
-			<div><?php esc_html_e( 'Bank:', 'vpdl-management' ); ?> <strong><?php echo esc_html( $bank_name ); ?></strong></div>
-			<div style="margin-top: 2px;"><?php esc_html_e( 'Sort Code:', 'vpdl-management' ); ?> <strong style="font-family: monospace;"><?php echo esc_html( $bank_sort_cd ); ?></strong></div>
-			<div style="margin-top: 2px;"><?php esc_html_e( 'Account No:', 'vpdl-management' ); ?> <strong style="font-family: monospace;"><?php echo esc_html( $bank_acc_no ); ?></strong></div>
-		</div>
-	</div>
-
-	<div style="border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; margin-bottom: 18px;">
-		<table style="width: 100%; border-collapse: collapse; font-size: 12.5px; text-align: left;">
-			<thead style="background: #f8fafc; border-bottom: 1px solid #e2e8f0;">
+		<div class="vpdl-inv-title-col">
+			<div class="vpdl-inv-type-label"><?php esc_html_e( 'VAT Invoice', 'vpdl-management' ); ?></div>
+			<table class="vpdl-inv-ref-table">
 				<tr>
-					<th style="padding: 10px 12px; font-weight: 700; color: #64748b;"><?php esc_html_e( 'Description', 'vpdl-management' ); ?></th>
-					<th style="padding: 10px 12px; font-weight: 700; color: #64748b; text-align: center;"><?php esc_html_e( 'Qty', 'vpdl-management' ); ?></th>
-					<th style="padding: 10px 12px; font-weight: 700; color: #64748b; text-align: right;"><?php esc_html_e( 'Unit Price', 'vpdl-management' ); ?></th>
-					<th style="padding: 10px 12px; font-weight: 700; color: #64748b; text-align: right;"><?php esc_html_e( 'Total', 'vpdl-management' ); ?></th>
+					<td><?php esc_html_e( 'Invoice Ref:', 'vpdl-management' ); ?></td>
+					<td><?php echo esc_html( (string) $inv_row->invoice_number ); ?></td>
+				</tr>
+				<tr>
+					<td><?php esc_html_e( 'Tax Point / Date:', 'vpdl-management' ); ?></td>
+					<td><?php echo esc_html( $issue_date ); ?></td>
+				</tr>
+				<tr>
+					<td><?php esc_html_e( 'Status:', 'vpdl-management' ); ?></td>
+					<td style="color: <?php echo $is_paid ? '#10b981' : '#d97706'; ?>;">
+						<?php echo esc_html( strtoupper( $pay_status ) ); ?>
+					</td>
+				</tr>
+				<?php if ( ! empty( $inv_row->receipt_number ) ) : ?>
+					<tr>
+						<td><?php esc_html_e( 'Receipt Ref:', 'vpdl-management' ); ?></td>
+						<td style="color: #10b981;"><?php echo esc_html( (string) $inv_row->receipt_number ); ?></td>
+					</tr>
+				<?php endif; ?>
+			</table>
+		</div>
+	</div>
+
+	<!-- Client & BACS Remittance Boxes -->
+	<div class="vpdl-inv-info-grid">
+		<div class="vpdl-inv-info-box">
+			<div class="vpdl-inv-box-heading"><?php esc_html_e( 'Billed To (Client)', 'vpdl-management' ); ?></div>
+			<div class="vpdl-inv-client-name"><?php echo esc_html( $client_name ); ?></div>
+			<div class="vpdl-inv-box-line">
+				<?php if ( ! empty( $inv_row->site_address ) ) : ?>
+					<div><?php echo esc_html( (string) $inv_row->site_address ); ?><?php echo ! empty( $inv_row->postcode ) ? ', ' . esc_html( (string) $inv_row->postcode ) : ''; ?></div>
+				<?php elseif ( ! empty( $inv_row->postcode ) ) : ?>
+					<div><strong><?php esc_html_e( 'Postcode:', 'vpdl-management' ); ?></strong> <?php echo esc_html( (string) $inv_row->postcode ); ?></div>
+				<?php endif; ?>
+				<?php if ( ! empty( $inv_row->customer_phone ) ) : ?>
+					<div><strong><?php esc_html_e( 'Phone:', 'vpdl-management' ); ?></strong> <?php echo esc_html( (string) $inv_row->customer_phone ); ?></div>
+				<?php endif; ?>
+				<?php if ( ! empty( $inv_row->customer_email ) ) : ?>
+					<div><strong><?php esc_html_e( 'Email:', 'vpdl-management' ); ?></strong> <?php echo esc_html( (string) $inv_row->customer_email ); ?></div>
+				<?php endif; ?>
+			</div>
+		</div>
+
+		<div class="vpdl-inv-info-box">
+			<div class="vpdl-inv-box-heading"><?php esc_html_e( 'BACS / Electronic Payment Details', 'vpdl-management' ); ?></div>
+			<div class="vpdl-inv-client-name"><?php echo esc_html( $bank_acc_name ); ?></div>
+			<div class="vpdl-inv-box-line">
+				<div><strong><?php esc_html_e( 'Bank:', 'vpdl-management' ); ?></strong> <?php echo esc_html( $bank_name ); ?></div>
+				<div>
+					<strong><?php esc_html_e( 'Sort Code:', 'vpdl-management' ); ?></strong> <span style="font-family: monospace;"><?php echo esc_html( $bank_sort_cd ); ?></span>
+					&bull; <strong><?php esc_html_e( 'Account No:', 'vpdl-management' ); ?></strong> <span style="font-family: monospace;"><?php echo esc_html( $bank_acc_no ); ?></span>
+				</div>
+				<?php if ( ! empty( $bank_iban ) || ! empty( $bank_swift ) ) : ?>
+					<div>
+						<?php if ( ! empty( $bank_iban ) ) : ?>
+							<strong><?php esc_html_e( 'IBAN:', 'vpdl-management' ); ?></strong> <span style="font-family: monospace;"><?php echo esc_html( $bank_iban ); ?></span>
+						<?php endif; ?>
+						<?php if ( ! empty( $bank_swift ) ) : ?>
+							<?php echo ! empty( $bank_iban ) ? ' &bull; ' : ''; ?>
+							<strong><?php esc_html_e( 'BIC/SWIFT:', 'vpdl-management' ); ?></strong> <span style="font-family: monospace;"><?php echo esc_html( $bank_swift ); ?></span>
+						<?php endif; ?>
+					</div>
+				<?php endif; ?>
+				<div><strong><?php esc_html_e( 'Payment Ref:', 'vpdl-management' ); ?></strong> <span style="font-family: monospace;"><?php echo esc_html( (string) $inv_row->invoice_number ); ?></span></div>
+			</div>
+		</div>
+	</div>
+
+	<!-- Line Items Table -->
+	<div style="overflow-x: auto;">
+		<table class="vpdl-inv-line-table">
+			<thead>
+				<tr>
+					<th style="width: 38px; text-align: center;">#</th>
+					<th style="text-align: left;"><?php esc_html_e( 'Service / Deliverables Description', 'vpdl-management' ); ?></th>
+					<th style="width: 60px; text-align: center;"><?php esc_html_e( 'Qty', 'vpdl-management' ); ?></th>
+					<th style="width: 110px; text-align: right;"><?php esc_html_e( 'Unit Fee', 'vpdl-management' ); ?></th>
+					<th style="width: 118px; text-align: right;"><?php esc_html_e( 'Net Amount', 'vpdl-management' ); ?></th>
 				</tr>
 			</thead>
 			<tbody>
 				<?php if ( ! empty( $items ) ) : ?>
 					<?php
+					$line_no = 1;
 					foreach ( $items as $it ) :
-						$desc = (string) ( $it['description'] ?? ( $it['desc'] ?? __( 'Service Item', 'vpdl-management' ) ) );
+						$desc = (string) ( $it['description'] ?? ( $it['desc'] ?? __( 'Consultancy Service Item', 'vpdl-management' ) ) );
 						$qty  = (float) ( $it['quantity'] ?? ( $it['qty'] ?? 1 ) );
 						$up   = (float) ( $it['unit_price'] ?? ( $it['price'] ?? 0 ) );
 						$tot  = isset( $it['total'] ) ? (float) $it['total'] : ( $qty * $up );
 						?>
-						<tr style="border-bottom: 1px solid #f1f5f9;">
-							<td style="padding: 10px 12px; font-weight: 600;"><?php echo esc_html( $desc ); ?></td>
-							<td style="padding: 10px 12px; text-align: center; font-family: monospace;"><?php echo esc_html( (string) $qty ); ?></td>
-							<td style="padding: 10px 12px; text-align: right; font-family: monospace;"><?php echo esc_html( $currency . ' ' . number_format( $up, 2 ) ); ?></td>
-							<td style="padding: 10px 12px; text-align: right; font-family: monospace; font-weight: 700;"><?php echo esc_html( $currency . ' ' . number_format( $tot, 2 ) ); ?></td>
+						<tr style="break-inside: avoid;">
+							<td style="text-align: center; color: var(--vpdl-text-muted); font-weight: 600;"><?php echo esc_html( (string) $line_no++ ); ?></td>
+							<td style="font-weight: 700;"><?php echo esc_html( $desc ); ?></td>
+							<td style="text-align: center; font-family: monospace;"><?php echo esc_html( (string) $qty ); ?></td>
+							<td style="text-align: right; font-family: monospace;"><?php echo esc_html( $currency . number_format( $up, 2 ) ); ?></td>
+							<td style="text-align: right; font-family: monospace; font-weight: 700;"><?php echo esc_html( $currency . number_format( $tot, 2 ) ); ?></td>
 						</tr>
 					<?php endforeach; ?>
 				<?php else : ?>
 					<tr>
-						<td colspan="4" style="padding: 14px; text-align: center; color: #64748b;"><?php esc_html_e( 'Direct invoice entry.', 'vpdl-management' ); ?></td>
+						<td colspan="5" style="padding: 18px; text-align: center; color: var(--vpdl-text-muted);">
+							<?php esc_html_e( 'Architectural, Structural & Civil Engineering Consultancy Services.', 'vpdl-management' ); ?>
+						</td>
 					</tr>
 				<?php endif; ?>
 			</tbody>
 		</table>
 	</div>
 
-	<div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 16px; margin-bottom: 16px;">
-		<div style="display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px;">
-			<span><?php esc_html_e( 'Net Subtotal:', 'vpdl-management' ); ?></span>
-			<strong style="font-family: monospace;"><?php echo esc_html( $currency . ' ' . number_format( (float) $inv_row->subtotal, 2 ) ); ?></strong>
+	<!-- Remittance Note & Totals -->
+	<div class="vpdl-inv-summary-wrap">
+		<div class="vpdl-inv-note-box">
+			<div style="font-weight: 800; text-transform: uppercase; font-size: 10.5px; letter-spacing: 0.5px; margin-bottom: 4px; color: var(--vpdl-text-main);">
+				<?php esc_html_e( 'Remittance & HMRC VAT Notice', 'vpdl-management' ); ?>
+			</div>
+			<div>
+				<?php
+				printf(
+					/* translators: %s: invoice reference number */
+					esc_html__( 'Please quote Invoice Reference %s on all BACS / bank transfers. Payment is due upon receipt unless otherwise agreed in writing.', 'vpdl-management' ),
+					'<strong>' . esc_html( (string) $inv_row->invoice_number ) . '</strong>'
+				);
+				?>
+			</div>
 		</div>
-		<div style="display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 6px;">
-			<span><?php esc_html_e( 'VAT Total:', 'vpdl-management' ); ?></span>
-			<strong style="font-family: monospace;"><?php echo esc_html( $currency . ' ' . number_format( (float) $inv_row->vat_amount, 2 ) ); ?></strong>
-		</div>
-		<div style="display: flex; justify-content: space-between; font-size: 14px; font-weight: 800; border-top: 1px solid #cbd5e1; padding-top: 8px; color: #10b981;">
-			<span><?php esc_html_e( 'Gross Total (Inc. VAT):', 'vpdl-management' ); ?></span>
-			<strong style="font-family: monospace;"><?php echo esc_html( $currency . ' ' . number_format( (float) $inv_row->grand_total, 2 ) ); ?></strong>
+
+		<div class="vpdl-inv-totals-card">
+			<div class="vpdl-inv-tot-row">
+				<span><?php esc_html_e( 'Net Subtotal:', 'vpdl-management' ); ?></span>
+				<span><?php echo esc_html( $currency . number_format( (float) $inv_row->subtotal, 2 ) ); ?></span>
+			</div>
+			<div class="vpdl-inv-tot-row">
+				<span><?php esc_html_e( 'VAT Total:', 'vpdl-management' ); ?></span>
+				<span><?php echo esc_html( $currency . number_format( (float) $inv_row->vat_amount, 2 ) ); ?></span>
+			</div>
+			<div class="vpdl-inv-tot-grand">
+				<span><?php esc_html_e( 'Gross Total:', 'vpdl-management' ); ?></span>
+				<span><?php echo esc_html( $currency . number_format( (float) $inv_row->grand_total, 2 ) ); ?></span>
+			</div>
 		</div>
 	</div>
 
+	<!-- Public Invoice Link (Hidden in Print/PDF) -->
 	<?php if ( ! empty( $public_url ) ) : ?>
-		<div style="padding: 12px 14px; border-radius: 8px; background: rgba(2, 132, 199, 0.06); border: 1px solid rgba(2, 132, 199, 0.2); font-size: 12px;" class="vpdl-no-print">
-			<strong><?php esc_html_e( 'Public Invoice Link:', 'vpdl-management' ); ?></strong>
+		<div class="vpdl-no-print" style="padding: 12px 14px; border-radius: 8px; background: rgba(2, 132, 199, 0.06); border: 1px solid rgba(2, 132, 199, 0.2); font-size: 12px;">
+			<strong><?php esc_html_e( 'Client Public Invoice Link:', 'vpdl-management' ); ?></strong>
 			<a href="<?php echo esc_url( $public_url ); ?>" target="_blank" rel="noopener noreferrer" style="font-family: monospace; color: var(--vpdl-accent); word-break: break-all;"><?php echo esc_html( $public_url ); ?></a>
 		</div>
 	<?php endif; ?>

@@ -4,7 +4,7 @@
  * File: views/suppliers/page-list.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -24,7 +24,7 @@ $suppliers = $wpdb->get_results(
 ?>
 
 <div class="vpdl-supp-card vpdl-supp-table-wrap">
-	<div class="vpdl-supp-search-row">
+	<div class="vpdl-supp-search-row vpdl-no-print">
 		<input type="text" id="vpdlSupplierSearch" placeholder="<?php esc_attr_e( 'Search suppliers by company, contact, category, phone, or VAT...', 'vpdl-management' ); ?>" class="vpdl-supp-search-input">
 		<span id="vpdlSupplierCountDisplay" class="vpdl-supp-count-display">
 			<?php printf( esc_html__( 'Showing %d suppliers', 'vpdl-management' ), absint( is_array( $suppliers ) ? count( $suppliers ) : 0 ) ); ?>
@@ -39,7 +39,7 @@ $suppliers = $wpdb->get_results(
 					<th><?php esc_html_e( 'Contact & VAT', 'vpdl-management' ); ?></th>
 					<th><?php esc_html_e( 'POs & Total Spend', 'vpdl-management' ); ?></th>
 					<th><?php esc_html_e( 'Status', 'vpdl-management' ); ?></th>
-					<th class="vpdl-th-right"><?php esc_html_e( 'Actions', 'vpdl-management' ); ?></th>
+					<th class="vpdl-th-right vpdl-no-print"><?php esc_html_e( 'Actions', 'vpdl-management' ); ?></th>
 				</tr>
 			</thead>
 			<tbody>
@@ -63,7 +63,7 @@ $suppliers = $wpdb->get_results(
 						$spend_amt  = (float) ( $supp->total_spend ?? 0.00 );
 						$st_class   = 'Active' === $s_status ? 'vpdl-pill-status-active' : 'vpdl-pill-status-inactive';
 						?>
-						<tr class="vpdl-supp-row">
+						<tr class="vpdl-supp-row" style="break-inside: avoid;">
 							<td>
 								<strong class="vpdl-supp-company-title"><?php echo esc_html( $s_company ); ?></strong>
 								<span class="vpdl-supp-pill vpdl-pill-cat"><?php echo esc_html( $s_category ); ?></span>
@@ -93,7 +93,7 @@ $suppliers = $wpdb->get_results(
 									<?php echo esc_html( $s_status ); ?>
 								</span>
 							</td>
-							<td class="vpdl-supp-actions-cell">
+							<td class="vpdl-supp-actions-cell vpdl-no-print">
 								<a href="<?php echo esc_url( add_query_arg( array( 'sub' => 'view', 'supplier_id' => $supp->id ), $base_url ) ); ?>" class="vpdl-supp-action-btn vpdl-btn-view">
 									<?php echo vpdl_get_svg( 'eye', '', 13 ); ?>
 									<span><?php esc_html_e( 'View', 'vpdl-management' ); ?></span>

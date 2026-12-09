@@ -10,27 +10,29 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-$counts   = function_exists( 'vpdl_get_dashboard_counts' ) ? vpdl_get_dashboard_counts() : array();
-$base_url = admin_url( 'admin.php?page=vpdl' );
+$counts      = function_exists( 'vpdl_get_dashboard_counts' ) ? vpdl_get_dashboard_counts() : array();
+$base_url    = admin_url( 'admin.php?page=vpdl' );
+$is_admin    = current_user_can( 'manage_options' );
+$can_finance = $is_admin || current_user_can( 'vpdl_view_finances' );
 
 $tiles = array(
-	array( 'key' => 'contacts',        'label' => __( 'CONTACTS', 'vpdl-management' ),        'view' => 'customers' ),
-	array( 'key' => 'quote',           'label' => __( 'QUOTE', 'vpdl-management' ),           'view' => 'quotes' ),
-	array( 'key' => 'inventory',       'label' => __( 'INVENTORY', 'vpdl-management' ),       'view' => 'purchase-orders' ),
-	array( 'key' => 'scheduling',      'label' => __( 'SCHEDULING', 'vpdl-management' ),      'view' => 'pipeline' ),
-	array( 'key' => 'customer',        'label' => __( 'CUSTOMER', 'vpdl-management' ),        'view' => 'customers' ),
-	array( 'key' => 'sales_order',     'label' => __( 'SALES ORDER', 'vpdl-management' ),     'view' => 'quotes' ),
-	array( 'key' => 'diary',           'label' => __( 'PART HISTORY', 'vpdl-management' ),    'view' => 'pipeline' ),
-	array( 'key' => 'personnel',       'label' => __( 'PERSONNEL', 'vpdl-management' ),       'view' => 'team' ),
-	array( 'key' => 'supplier',        'label' => __( 'SUPPLIER', 'vpdl-management' ),        'view' => 'suppliers' ),
-	array( 'key' => 'works_order',     'label' => __( 'WORKS ORDER', 'vpdl-management' ),     'view' => 'pipeline' ),
-	array( 'key' => 'purchase_order',  'label' => __( 'PURCHASE ORDER', 'vpdl-management' ),  'view' => 'purchase-orders' ),
-	array( 'key' => 'consultant_jobs', 'label' => __( 'REPORTING', 'vpdl-management' ),       'view' => 'consultant-reports' ),
-	array( 'key' => 'diary',           'label' => __( 'DIARY', 'vpdl-management' ),           'view' => 'pipeline' ),
-	array( 'key' => 'delivery',        'label' => __( 'DELIVERY', 'vpdl-management' ),        'view' => 'purchase-orders' ),
-	array( 'key' => 'quality',         'label' => __( 'QUALITY', 'vpdl-management' ),         'view' => 'reports' ),
-	array( 'key' => 'receipts',        'label' => __( 'RECEIPTS', 'vpdl-management' ),        'view' => 'receipts' ),
-	array( 'key' => 'invoice',         'label' => __( 'INVOICE', 'vpdl-management' ),         'view' => 'invoices' ),
+	array( 'key' => 'contacts',        'label' => __( 'CONTACTS', 'vpdl-management' ),        'view' => 'customers',          'allowed' => true ),
+	array( 'key' => 'quote',           'label' => __( 'QUOTE', 'vpdl-management' ),           'view' => 'quotes',             'allowed' => true ),
+	array( 'key' => 'inventory',       'label' => __( 'INVENTORY', 'vpdl-management' ),       'view' => 'purchase-orders',    'allowed' => true ),
+	array( 'key' => 'scheduling',      'label' => __( 'SCHEDULING', 'vpdl-management' ),      'view' => 'pipeline',           'allowed' => true ),
+	array( 'key' => 'customer',        'label' => __( 'CUSTOMER', 'vpdl-management' ),        'view' => 'customers',          'allowed' => true ),
+	array( 'key' => 'sales_order',     'label' => __( 'SALES ORDER', 'vpdl-management' ),     'view' => 'quotes',             'allowed' => true ),
+	array( 'key' => 'works_order',     'label' => __( 'PART HISTORY', 'vpdl-management' ),    'view' => 'pipeline',           'allowed' => true ),
+	array( 'key' => 'personnel',       'label' => __( 'PERSONNEL', 'vpdl-management' ),       'view' => 'team',               'allowed' => $is_admin ),
+	array( 'key' => 'supplier',        'label' => __( 'SUPPLIER', 'vpdl-management' ),        'view' => 'suppliers',          'allowed' => true ),
+	array( 'key' => 'works_order',     'label' => __( 'WORKS ORDER', 'vpdl-management' ),     'view' => 'pipeline',           'allowed' => true ),
+	array( 'key' => 'purchase_order',  'label' => __( 'PURCHASE ORDER', 'vpdl-management' ),  'view' => 'purchase-orders',    'allowed' => true ),
+	array( 'key' => 'consultant_jobs', 'label' => __( 'REPORTING', 'vpdl-management' ),       'view' => 'consultant-reports', 'allowed' => true ),
+	array( 'key' => 'diary',           'label' => __( 'DIARY', 'vpdl-management' ),           'view' => 'pipeline',           'allowed' => true ),
+	array( 'key' => 'delivery',        'label' => __( 'DELIVERY', 'vpdl-management' ),        'view' => 'purchase-orders',    'allowed' => true ),
+	array( 'key' => 'quality',         'label' => __( 'QUALITY', 'vpdl-management' ),         'view' => 'reports',            'allowed' => $can_finance ),
+	array( 'key' => 'receipts',        'label' => __( 'RECEIPTS', 'vpdl-management' ),        'view' => 'receipts',           'allowed' => true ),
+	array( 'key' => 'invoice',         'label' => __( 'INVOICE', 'vpdl-management' ),         'view' => 'invoices',           'allowed' => true ),
 );
 ?>
 
@@ -128,7 +130,7 @@ $tiles = array(
 			height: 30px;
 			padding: 0 9px;
 			border-radius: 999px;
-			border: 1.5px solid #cbd5e1;
+			border: 1.5px solid var(--vpdl-input-border);
 			display: inline-flex;
 			align-items: center;
 			justify-content: center;
@@ -167,12 +169,15 @@ $tiles = array(
 	<div class="vpdl-matrix-grid">
 		<?php foreach ( $tiles as $tile ) : ?>
 			<?php
+			if ( empty( $tile['allowed'] ) ) {
+				continue;
+			}
 			$metric   = $counts[ $tile['key'] ] ?? array( 'total' => 0, 'alert' => 0 );
 			$total_v  = (int) ( $metric['total'] ?? 0 );
 			$alert_v  = (int) ( $metric['alert'] ?? 0 );
 			$tile_url = add_query_arg( 'view', sanitize_key( $tile['view'] ), $base_url );
 			?>
-			<a href="<?php echo esc_url( $tile_url ); ?>" class="vpdl-matrix-tile" role="button" tabindex="0">
+			<a href="<?php echo esc_url( $tile_url ); ?>" class="vpdl-matrix-tile">
 				<span class="vpdl-matrix-label"><?php echo esc_html( $tile['label'] ); ?></span>
 				<span class="vpdl-matrix-badges">
 					<?php if ( $total_v > 0 ) : ?>

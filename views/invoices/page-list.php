@@ -4,7 +4,7 @@
  * File: views/invoices/page-list.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -37,7 +37,7 @@ $invoices = $wpdb->get_results(
 ?>
 
 <div class="vpdl-inv-card vpdl-inv-table-wrap">
-	<div class="vpdl-inv-search-row" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px;">
+	<div class="vpdl-inv-search-row vpdl-no-print" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px;">
 		<div style="display: flex; gap: 8px; flex-wrap: wrap;">
 			<a href="<?php echo esc_url( add_query_arg( array( 'sub' => 'list', 'status' => 'all' ), $base_url ) ); ?>" class="vpdl-inv-btn-view" style="text-decoration: none; <?php echo 'all' === $filter_status ? 'background: var(--vpdl-accent); color: #ffffff; border-color: var(--vpdl-accent);' : ''; ?>">
 				<span><?php esc_html_e( 'All', 'vpdl-management' ); ?></span>
@@ -67,7 +67,7 @@ $invoices = $wpdb->get_results(
 					<th><?php esc_html_e( 'Subtotal (Ex. VAT)', 'vpdl-management' ); ?></th>
 					<th><?php esc_html_e( 'Gross Total', 'vpdl-management' ); ?></th>
 					<th><?php esc_html_e( 'Payment Status', 'vpdl-management' ); ?></th>
-					<th class="vpdl-th-right"><?php esc_html_e( 'Actions', 'vpdl-management' ); ?></th>
+					<th class="vpdl-th-right vpdl-no-print"><?php esc_html_e( 'Actions', 'vpdl-management' ); ?></th>
 				</tr>
 			</thead>
 			<tbody>
@@ -95,7 +95,7 @@ $invoices = $wpdb->get_results(
 						$del_url     = add_query_arg( array( 'sub' => 'delete', 'invoice_id' => absint( $inv->id ) ), $base_url );
 						$receipt_url = ! empty( $inv->receipt_token ) ? home_url( '?vpdl_view=receipt&token=' . rawurlencode( (string) $inv->receipt_token ) ) : '';
 						?>
-						<tr class="vpdl-inv-row">
+						<tr class="vpdl-inv-row" style="break-inside: avoid;">
 							<td class="vpdl-inv-num-cell">
 								<?php echo esc_html( (string) $inv->invoice_number ); ?>
 								<div style="font-size: 10.5px; color: var(--vpdl-text-muted); font-family: sans-serif; font-weight: 500; margin-top: 2px;">
@@ -107,7 +107,7 @@ $invoices = $wpdb->get_results(
 								<div class="vpdl-inv-client-meta">
 									<?php echo esc_html( ! empty( $inv->customer_phone ) ? (string) $inv->customer_phone : '—' ); ?>
 									<?php if ( ! empty( $inv->customer_postcode ) ) : ?>
-										• <span style="font-family: monospace; color: var(--vpdl-accent);"><?php echo esc_html( (string) $inv->customer_postcode ); ?></span>
+										&bull; <span style="font-family: monospace; color: var(--vpdl-accent);"><?php echo esc_html( (string) $inv->customer_postcode ); ?></span>
 									<?php endif; ?>
 								</div>
 							</td>
@@ -127,7 +127,7 @@ $invoices = $wpdb->get_results(
 									</div>
 								<?php endif; ?>
 							</td>
-							<td class="vpdl-inv-actions-cell">
+							<td class="vpdl-inv-actions-cell vpdl-no-print">
 								<a href="<?php echo esc_url( $view_url ); ?>" class="vpdl-inv-btn-view" style="text-decoration: none;">
 									<?php echo vpdl_get_svg( 'eye', '', 13 ); ?>
 									<span><?php esc_html_e( 'View', 'vpdl-management' ); ?></span>

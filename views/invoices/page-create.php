@@ -4,11 +4,15 @@
  * File: views/invoices/page-create.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
+}
+
+if ( ! current_user_can( 'vpdl_manage_invoices' ) && ! current_user_can( 'manage_options' ) ) {
+	wp_die( esc_html__( 'You do not have permission to create invoices.', 'vpdl-management' ), 403 );
 }
 
 // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
@@ -82,13 +86,37 @@ $preset_customer_id = isset( $_GET['customer_id'] ) ? absint( $_GET['customer_id
 		</div>
 
 		<div style="border: 1px solid var(--vpdl-border-color); border-radius: 10px; padding: 16px; margin-bottom: 20px; background: rgba(2, 132, 199, 0.02);">
-			<div style="font-size: 12px; font-weight: 800; color: var(--vpdl-text-main); margin-bottom: 10px;">
-				<?php esc_html_e( 'Invoice Line Item & Subtotal (Ex. VAT)', 'vpdl-management' ); ?>
+			<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px;">
+				<div style="font-size: 12px; font-weight: 800; color: var(--vpdl-text-main);">
+					<?php esc_html_e( 'Invoice Line Items', 'vpdl-management' ); ?>
+				</div>
+				<button type="button" id="vpdlAddInvLineBtn" style="padding: 5px 12px; font-size: 12px; font-weight: 700; border-radius: 6px; border: 1px solid var(--vpdl-accent); background: transparent; color: var(--vpdl-accent); cursor: pointer;">
+					+ <?php esc_html_e( 'Add Line Item', 'vpdl-management' ); ?>
+				</button>
 			</div>
-			<div style="display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px;">
-				<input type="text" name="items[0][description]" required placeholder="<?php esc_attr_e( 'e.g. Architectural & Structural Engineering Fee Milestone', 'vpdl-management' ); ?>" style="padding: 9px 12px;">
-				<input type="number" step="1" min="1" name="items[0][quantity]" value="1" required style="padding: 9px 12px; font-family: monospace;">
-				<input type="number" step="0.01" min="0.01" name="subtotal" required placeholder="<?php esc_attr_e( 'Subtotal Ex. VAT', 'vpdl-management' ); ?>" style="padding: 9px 12px; font-family: monospace; font-weight: 800;">
+
+			<div style="display: grid; grid-template-columns: 2.5fr 0.8fr 1fr 34px; gap: 10px; font-size: 11px; font-weight: 700; color: var(--vpdl-text-muted); margin-bottom: 6px;">
+				<span><?php esc_html_e( 'Description', 'vpdl-management' ); ?></span>
+				<span><?php esc_html_e( 'Qty', 'vpdl-management' ); ?></span>
+				<span><?php printf( esc_html__( 'Unit Fee (%s)', 'vpdl-management' ), esc_html( $currency ) ); ?></span>
+				<span></span>
+			</div>
+
+			<div id="vpdlInvItemsContainer" style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px;">
+				<div class="vpdl-inv-item-entry" style="display: grid; grid-template-columns: 2.5fr 0.8fr 1fr 34px; gap: 10px; align-items: center;">
+					<input type="text" name="items[0][description]" required placeholder="<?php esc_attr_e( 'e.g. Architectural & Structural Engineering Fee Milestone', 'vpdl-management' ); ?>" style="padding: 9px 12px; width: 100%;">
+					<input type="number" step="0.01" min="0.01" name="items[0][quantity]" class="vpdl-inv-qty" value="1" required style="padding: 9px 12px; font-family: monospace; width: 100%;">
+					<input type="number" step="0.01" min="0.01" name="items[0][unit_price]" class="vpdl-inv-price" value="0.00" required style="padding: 9px 12px; font-family: monospace; width: 100%;">
+					<input type="hidden" name="items[0][total]" class="vpdl-inv-row-total" value="0.00">
+					<span></span>
+				</div>
+			</div>
+
+			<div style="display: flex; justify-content: flex-end; align-items: center; gap: 12px; border-top: 1px solid var(--vpdl-border-color); padding-top: 12px;">
+				<label for="vpdl_inv_subtotal" style="font-size: 12.5px; font-weight: 800; margin: 0;">
+					<?php printf( esc_html__( 'Net Subtotal Ex. VAT (%s):', 'vpdl-management' ), esc_html( $currency ) ); ?>
+				</label>
+				<input type="number" step="0.01" min="0.01" name="subtotal" id="vpdl_inv_subtotal" required readonly placeholder="0.00" style="width: 180px; padding: 9px 12px; font-family: monospace; font-weight: 800; text-align: right;">
 			</div>
 		</div>
 
@@ -103,3 +131,58 @@ $preset_customer_id = isset( $_GET['customer_id'] ) ? absint( $_GET['customer_id
 		</div>
 	</form>
 </div>
+
+<script>
+(function() {
+	var container = document.getElementById('vpdlInvItemsContainer');
+	var addBtn = document.getElementById('vpdlAddInvLineBtn');
+	var subEl = document.getElementById('vpdl_inv_subtotal');
+	if (!container || !subEl) return;
+
+	var rowIdx = 1;
+
+	function recalculateInvAll() {
+		var rows = container.querySelectorAll('.vpdl-inv-item-entry');
+		var grandSub = 0;
+		rows.forEach(function(row) {
+			var qty = parseFloat(row.querySelector('.vpdl-inv-qty').value) || 0;
+			var price = parseFloat(row.querySelector('.vpdl-inv-price').value) || 0;
+			var lineTotal = Math.max(0, qty * price);
+			var totInput = row.querySelector('.vpdl-inv-row-total');
+			if (totInput) {
+				totInput.value = lineTotal.toFixed(2);
+			}
+			grandSub += lineTotal;
+		});
+		subEl.value = grandSub.toFixed(2);
+	}
+
+	container.addEventListener('input', recalculateInvAll);
+
+	if (addBtn) {
+		addBtn.addEventListener('click', function() {
+			var div = document.createElement('div');
+			div.className = 'vpdl-inv-item-entry';
+			div.style.cssText = 'display: grid; grid-template-columns: 2.5fr 0.8fr 1fr 34px; gap: 10px; align-items: center;';
+			div.innerHTML =
+				'<input type="text" name="items[' + rowIdx + '][description]" required placeholder="Invoice line item description..." style="padding: 9px 12px; width: 100%;">' +
+				'<input type="number" step="0.01" min="0.01" name="items[' + rowIdx + '][quantity]" class="vpdl-inv-qty" value="1" required style="padding: 9px 12px; font-family: monospace; width: 100%;">' +
+				'<input type="number" step="0.01" min="0.01" name="items[' + rowIdx + '][unit_price]" class="vpdl-inv-price" value="0.00" required style="padding: 9px 12px; font-family: monospace; width: 100%;">' +
+				'<input type="hidden" name="items[' + rowIdx + '][total]" class="vpdl-inv-row-total" value="0.00">' +
+				'<button type="button" class="vpdl-inv-remove-row" title="Remove" style="height: 36px; width: 34px; border-radius: 6px; border: 1px solid rgba(239,68,68,0.3); background: rgba(239,68,68,0.08); color: #ef4444; cursor: pointer; font-weight: 800;">&times;</button>';
+			container.appendChild(div);
+			rowIdx++;
+		});
+	}
+
+	container.addEventListener('click', function(e) {
+		if (e.target && e.target.classList.contains('vpdl-inv-remove-row')) {
+			var row = e.target.closest('.vpdl-inv-item-entry');
+			if (row) {
+				row.remove();
+				recalculateInvAll();
+			}
+		}
+	});
+})();
+</script>

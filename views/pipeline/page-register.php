@@ -4,7 +4,7 @@
  * File: views/pipeline/page-register.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -19,13 +19,13 @@ $active_projects = $wpdb->get_results(
             inq.id AS inquiry_id, inq.service_category, inq.status AS inq_status, inq.notes AS inquiry_notes
      FROM {$t_cust} c
      LEFT JOIN {$t_quotes} q ON q.id = (
-         SELECT q2.id FROM {$t_quotes} q2 WHERE q2.customer_id = c.id ORDER BY q2.id DESC LIMIT 1
+         SELECT MAX(q2.id) FROM {$t_quotes} q2 WHERE q2.customer_id = c.id
      )
      LEFT JOIN {$t_inv} i ON i.id = (
-         SELECT i2.id FROM {$t_inv} i2 WHERE i2.customer_id = c.id AND i2.payment_status != 'Cancelled' ORDER BY i2.id DESC LIMIT 1
+         SELECT MAX(i2.id) FROM {$t_inv} i2 WHERE i2.customer_id = c.id AND i2.payment_status != 'Cancelled'
      )
      LEFT JOIN {$t_inq} inq ON inq.id = (
-         SELECT inq2.id FROM {$t_inq} inq2 WHERE inq2.customer_id = c.id ORDER BY inq2.id DESC LIMIT 1
+         SELECT MAX(inq2.id) FROM {$t_inq} inq2 WHERE inq2.customer_id = c.id
      )
      ORDER BY c.id DESC
      LIMIT 100"
@@ -148,7 +148,7 @@ $active_projects = $wpdb->get_results(
 						} elseif ( 'In Progress' === $p->inq_status ) {
 							$filter_group = 'stage-3';
 							$badge_class  = 'vpdl-badge-s3';
-						} elseif ( ! empty( $p->quote_number ) ) {
+						} elseif ( ! empty( $p->quote_number ) && 'Rejected' !== $p->quote_status ) {
 							$filter_group = 'stage-2';
 							$badge_class  = 'vpdl-badge-s2';
 						} else {
@@ -172,18 +172,24 @@ $active_projects = $wpdb->get_results(
 							$step_detail = __( 'Dev & Client Review', 'vpdl-management' );
 						} elseif ( 'stage-2' === $filter_group ) {
 							$step_badge  = __( 'Stage 02 • Step 2/3', 'vpdl-management' );
-							$step_detail = __( 'Quoted & Deposit Out', 'vpdl-management' );
+							$step_detail = ( 'Draft' === $p->quote_status )
+								? __( 'Draft Proposal Prepared', 'vpdl-management' )
+								: __( 'Quoted & Deposit Out', 'vpdl-management' );
+						} elseif ( 'Rejected' === $p->quote_status ) {
+							$step_detail = __( 'Proposal Rejected / Re-scoping', 'vpdl-management' );
 						}
 
 						$dept_label = ! empty( $p->service_category ) ? strtoupper( (string) $p->service_category ) : 'PDM';
-						$clean_num  = ! empty( $p->phone ) ? preg_replace( '/[^0-9]/', '', (string) $p->phone ) : '';
+						$clean_num  = ! empty( $p->phone ) && function_exists( 'vpdl_normalize_whatsapp_phone' )
+							? vpdl_normalize_whatsapp_phone( (string) $p->phone )
+							: preg_replace( '/[^0-9]/', '', (string) $p->phone );
 						$wa_message = sprintf( 'Hello %s, following up regarding your %s project (%s) with VPDL.', $p_name, $dept_label, $step_detail );
 						$wa_link    = 'https://wa.me/' . $clean_num . '?text=' . rawurlencode( $wa_message );
 						$case_url   = add_query_arg( array( 'sub' => 'case', 'customer_id' => absint( $p->customer_id ) ), $base_url );
 						$edit_url   = add_query_arg( array( 'sub' => 'edit', 'customer_id' => absint( $p->customer_id ), 'inquiry_id' => absint( $p->inquiry_id ?? 0 ) ), $base_url );
 						$del_url    = add_query_arg( array( 'sub' => 'delete', 'customer_id' => absint( $p->customer_id ), 'inquiry_id' => absint( $p->inquiry_id ?? 0 ) ), $base_url );
 						?>
-						<tr class="vpdl-pipe-row" data-stage="<?php echo esc_attr( $filter_group ); ?>">
+						<tr class="vpdl-pipe-row" data-stage="<?php echo esc_attr( $filter_group ); ?>" style="break-inside: avoid;">
 							<td>
 								<div class="vpdl-entity-name"><?php echo esc_html( $p_name ); ?></div>
 								<div class="vpdl-entity-meta">

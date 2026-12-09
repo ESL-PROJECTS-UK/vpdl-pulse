@@ -22,7 +22,7 @@ $customers = $wpdb->get_results(
 );
 // phpcs:enable
 
-$rows = array();
+$rows      = array();
 $seen_keys = array();
 
 if ( is_array( $customers ) ) {
@@ -63,7 +63,7 @@ if ( function_exists( 'vpdl_fetch_data_from_theme' ) ) {
 	if ( ! is_wp_error( $theme_payload ) && is_array( $theme_payload ) ) {
 		$theme_candidates = array();
 
-		// 1) If theme returns explicit client/user records in 'clients' or 'users'
+		// 1) If theme returns explicit client/user records in 'clients', 'users', or 'leads'.
 		foreach ( array( 'clients', 'users', 'leads' ) as $bucket ) {
 			if ( ! empty( $theme_payload[ $bucket ] ) && is_array( $theme_payload[ $bucket ] ) ) {
 				foreach ( $theme_payload[ $bucket ] as $entry ) {
@@ -74,7 +74,7 @@ if ( function_exists( 'vpdl_fetch_data_from_theme' ) ) {
 			}
 		}
 
-		// 2) Also check 'items' if any item has client meta or client-related post type
+		// 2) Also check 'items' if any item has client meta or client-related post type.
 		if ( ! empty( $theme_payload['items'] ) && is_array( $theme_payload['items'] ) ) {
 			foreach ( $theme_payload['items'] as $item ) {
 				if ( ! is_array( $item ) ) {
@@ -89,15 +89,16 @@ if ( function_exists( 'vpdl_fetch_data_from_theme' ) ) {
 					|| isset( $meta['customer_name'] );
 
 				if ( $is_client_record ) {
+					$raw_name = $meta['client_name'] ?? ( $meta['customer_name'] ?? ( $item['title'] ?? '' ) );
 					$theme_candidates[] = array(
 						'id'        => $item['id'] ?? 0,
-						'name'      => $meta['client_name'] ?? ( $meta['customer_name'] ?? ( $item['title'] ?? '' ) ),
-						'email'     => $meta['client_email'] ?? ( $meta['email'] ?? '' ),
-						'phone'     => $meta['client_phone'] ?? ( $meta['phone'] ?? '' ),
-						'postcode'  => $meta['postcode'] ?? '',
-						'council'   => $meta['council_name'] ?? ( $meta['council'] ?? '' ),
-						'type'      => $meta['client_type'] ?? __( 'Theme Client', 'vpdl-management' ),
-						'permalink' => $item['permalink'] ?? '',
+						'name'      => is_scalar( $raw_name ) ? (string) $raw_name : '',
+						'email'     => isset( $meta['client_email'] ) && is_scalar( $meta['client_email'] ) ? (string) $meta['client_email'] : ( isset( $meta['email'] ) && is_scalar( $meta['email'] ) ? (string) $meta['email'] : '' ),
+						'phone'     => isset( $meta['client_phone'] ) && is_scalar( $meta['client_phone'] ) ? (string) $meta['client_phone'] : ( isset( $meta['phone'] ) && is_scalar( $meta['phone'] ) ? (string) $meta['phone'] : '' ),
+						'postcode'  => isset( $meta['postcode'] ) && is_scalar( $meta['postcode'] ) ? (string) $meta['postcode'] : '',
+						'council'   => isset( $meta['council_name'] ) && is_scalar( $meta['council_name'] ) ? (string) $meta['council_name'] : ( isset( $meta['council'] ) && is_scalar( $meta['council'] ) ? (string) $meta['council'] : '' ),
+						'type'      => isset( $meta['client_type'] ) && is_scalar( $meta['client_type'] ) ? (string) $meta['client_type'] : __( 'Theme Client', 'vpdl-management' ),
+						'permalink' => isset( $item['permalink'] ) && is_scalar( $item['permalink'] ) ? (string) $item['permalink'] : '',
 					);
 				}
 			}
@@ -108,8 +109,8 @@ if ( function_exists( 'vpdl_fetch_data_from_theme' ) ) {
 			if ( '' === $t_name ) {
 				continue;
 			}
-			$t_email    = trim( (string) ( $tc['email'] ?? $tc['user_email'] ?? '' ) );
-			$dedup_key  = strtolower( '' !== $t_email ? $t_email : $t_name );
+			$t_email   = trim( (string) ( $tc['email'] ?? $tc['user_email'] ?? '' ) );
+			$dedup_key = strtolower( '' !== $t_email ? $t_email : $t_name );
 			if ( '' !== $dedup_key && isset( $seen_keys[ $dedup_key ] ) ) {
 				continue;
 			}
@@ -136,7 +137,7 @@ if ( function_exists( 'vpdl_fetch_data_from_theme' ) ) {
 ?>
 
 <div class="vpdl-cust-card vpdl-cust-table-wrap">
-	<div class="vpdl-cust-search-row">
+	<div class="vpdl-cust-search-row vpdl-no-print">
 		<input type="text" id="vpdlCustomerSearch" placeholder="<?php esc_attr_e( 'Search clients by name, phone, email, postcode, or council...', 'vpdl-management' ); ?>" class="vpdl-cust-search-input">
 		<span id="vpdlCustomerCountDisplay" class="vpdl-cust-count-display">
 			<?php printf( esc_html__( 'Showing %d clients', 'vpdl-management' ), absint( count( $rows ) ) ); ?>
@@ -151,7 +152,7 @@ if ( function_exists( 'vpdl_fetch_data_from_theme' ) ) {
 					<th><?php esc_html_e( 'Contact Info', 'vpdl-management' ); ?></th>
 					<th><?php esc_html_e( 'Site Postcode & LPA', 'vpdl-management' ); ?></th>
 					<th><?php esc_html_e( 'Inquiries & Billed', 'vpdl-management' ); ?></th>
-					<th class="vpdl-th-right"><?php esc_html_e( 'Actions', 'vpdl-management' ); ?></th>
+					<th class="vpdl-th-right vpdl-no-print"><?php esc_html_e( 'Actions', 'vpdl-management' ); ?></th>
 				</tr>
 			</thead>
 			<tbody>
@@ -175,7 +176,7 @@ if ( function_exists( 'vpdl_fetch_data_from_theme' ) ) {
 						$billed_amt   = (float) $row['billed_amt'];
 						$cust_id      = (int) $row['id'];
 						?>
-						<tr class="vpdl-cust-row">
+						<tr class="vpdl-cust-row" style="break-inside: avoid;">
 							<td>
 								<strong class="vpdl-cust-name-title"><?php echo esc_html( $c_name ); ?></strong>
 								<span class="vpdl-cust-pill vpdl-pill-type"><?php echo esc_html( $c_type ); ?></span>
@@ -211,7 +212,7 @@ if ( function_exists( 'vpdl_fetch_data_from_theme' ) ) {
 									</div>
 								<?php endif; ?>
 							</td>
-							<td class="vpdl-cust-actions-cell">
+							<td class="vpdl-cust-actions-cell vpdl-no-print">
 								<?php if ( $is_theme_row ) : ?>
 									<?php if ( ! empty( $row['permalink'] ) ) : ?>
 										<a href="<?php echo esc_url( $row['permalink'] ); ?>" target="_blank" rel="noopener noreferrer" class="vpdl-cust-action-btn vpdl-btn-view">

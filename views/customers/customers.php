@@ -4,7 +4,7 @@
  * File: views/customers/customers.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -24,7 +24,7 @@ $t_inv    = $wpdb->prefix . 'vpdl_invoices';
 
 $currency = (string) get_option( 'vpdl_currency', '£' );
 $base_url = admin_url( 'admin.php?page=vpdl&view=customers' );
-$is_admin = current_user_can( 'manage_options' ) || current_user_can( 'vpdl_manage_settings' );
+$is_admin = current_user_can( 'manage_options' );
 
 // Determine active sub-page (supports legacy 'mode' or 'tab' URLs seamlessly).
 $raw_sub = isset( $_GET['sub'] ) ? sanitize_key( wp_unslash( $_GET['sub'] ) ) : '';
@@ -41,7 +41,12 @@ if ( empty( $raw_sub ) ) {
 
 $valid_subs  = array( 'list', 'add', 'view', 'edit', 'delete' );
 $current_sub = in_array( $raw_sub, $valid_subs, true ) ? $raw_sub : 'list';
-$msg_code    = isset( $_GET['msg'] ) ? sanitize_key( wp_unslash( $_GET['msg'] ) ) : '';
+
+if ( 'delete' === $current_sub && ! $is_admin ) {
+	$current_sub = 'list';
+}
+
+$msg_code = isset( $_GET['msg'] ) ? sanitize_key( wp_unslash( $_GET['msg'] ) ) : '';
 
 // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 $total_customers = (int) $wpdb->get_var( "SELECT COUNT(id) FROM {$t_cust}" );
@@ -52,20 +57,21 @@ $alerts = array(
 	'customer_updated' => array( 'msg' => __( 'Customer record updated successfully.', 'vpdl-management' ), 'type' => 'success' ),
 	'customer_deleted' => array( 'msg' => __( 'Customer record permanently deleted.', 'vpdl-management' ), 'type' => 'success' ),
 	'err_missing_data' => array( 'msg' => __( 'Please provide both client name and phone number.', 'vpdl-management' ), 'type' => 'error' ),
+	'err_forbidden'    => array( 'msg' => __( 'Security Error: Action not permitted.', 'vpdl-management' ), 'type' => 'error' ),
 );
 ?>
 
 <div class="vpdl-cust-container" id="vpdlCustomersModule">
 
 	<?php if ( isset( $alerts[ $msg_code ] ) ) : ?>
-		<div class="vpdl-cust-alert <?php echo 'error' === $alerts[ $msg_code ]['type'] ? 'vpdl-cust-alert-error' : 'vpdl-cust-alert-success'; ?>">
+		<div class="vpdl-cust-alert vpdl-no-print <?php echo 'error' === $alerts[ $msg_code ]['type'] ? 'vpdl-cust-alert-error' : 'vpdl-cust-alert-success'; ?>">
 			<?php echo vpdl_get_svg( 'error' === $alerts[ $msg_code ]['type'] ? 'close' : 'check', '', 16 ); ?>
 			<span><?php echo esc_html( $alerts[ $msg_code ]['msg'] ); ?></span>
 		</div>
 	<?php endif; ?>
 
 	<!-- Header Panel -->
-	<div class="vpdl-cust-card vpdl-cust-header-card">
+	<div class="vpdl-cust-card vpdl-cust-header-card vpdl-no-print">
 		<div class="vpdl-cust-header-left">
 			<div class="vpdl-cust-header-icon">
 				<?php echo vpdl_get_svg( 'customers', '', 22 ); ?>
@@ -86,7 +92,7 @@ $alerts = array(
 	</div>
 
 	<!-- Separate Sub-Pages Navigation Bar -->
-	<nav class="vpdl-cust-tab-nav" aria-label="<?php esc_attr_e( 'Customers Pages', 'vpdl-management' ); ?>">
+	<nav class="vpdl-cust-tab-nav vpdl-no-print" aria-label="<?php esc_attr_e( 'Customers Pages', 'vpdl-management' ); ?>">
 		<a href="<?php echo esc_url( add_query_arg( 'sub', 'list', $base_url ) ); ?>" class="vpdl-cust-tab-btn <?php echo in_array( $current_sub, array( 'list', 'view', 'delete' ), true ) ? 'is-active' : ''; ?>" style="text-decoration: none;">
 			<?php echo vpdl_get_svg( 'customers', '', 18 ); ?>
 			<span><?php esc_html_e( 'All Clients & Leads', 'vpdl-management' ); ?> (<?php echo esc_html( number_format( $total_customers ) ); ?>)</span>

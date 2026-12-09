@@ -4,7 +4,7 @@
  * File: views/quotes/page-add.php
  *
  * @package VPDLManagement
- * @version 1.1.0
+ * @version 1.2.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -86,18 +86,35 @@ $customers = is_array( $customers ) ? $customers : array();
 
 			<div>
 				<label for="vpdl_quote_subtotal" style="display: block; font-size: 12.5px; font-weight: 700; margin-bottom: 6px;"><?php printf( esc_html__( 'Subtotal Ex. VAT (%s) *', 'vpdl-management' ), esc_html( $currency ) ); ?></label>
-				<input type="number" step="0.01" min="0.01" name="subtotal" id="vpdl_quote_subtotal" required placeholder="0.00" style="width: 100%; padding: 9px 12px; font-family: monospace; font-weight: 800;">
+				<input type="number" step="0.01" min="0.01" name="subtotal" id="vpdl_quote_subtotal" required readonly placeholder="0.00" style="width: 100%; padding: 9px 12px; font-family: monospace; font-weight: 800;">
 			</div>
 		</div>
 
 		<div style="border: 1px solid var(--vpdl-border-color); border-radius: 10px; padding: 16px; margin-bottom: 20px; background: rgba(2, 132, 199, 0.02);">
-			<div style="font-size: 12px; font-weight: 800; color: var(--vpdl-text-main); margin-bottom: 10px;">
-				<?php esc_html_e( 'Primary Proposal Line Item', 'vpdl-management' ); ?>
+			<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px;">
+				<div style="font-size: 12px; font-weight: 800; color: var(--vpdl-text-main);">
+					<?php esc_html_e( 'Proposal Line Items', 'vpdl-management' ); ?>
+				</div>
+				<button type="button" id="vpdlAddQuoteLineBtn" style="padding: 5px 12px; font-size: 12px; font-weight: 700; border-radius: 6px; border: 1px solid var(--vpdl-accent); background: transparent; color: var(--vpdl-accent); cursor: pointer;">
+					+ <?php esc_html_e( 'Add Line Item', 'vpdl-management' ); ?>
+				</button>
 			</div>
-			<div style="display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px;">
-				<input type="text" name="items[0][description]" required placeholder="<?php esc_attr_e( 'e.g. Planning & Structural Design Package', 'vpdl-management' ); ?>" style="padding: 9px 12px;">
-				<input type="number" step="0.01" min="0.01" name="items[0][quantity]" id="vpdl_quote_item_qty" value="1" required style="padding: 9px 12px; font-family: monospace;">
-				<input type="number" step="0.01" min="0" name="items[0][unit_price]" id="vpdl_quote_item_price" value="0.00" required style="padding: 9px 12px; font-family: monospace;">
+
+			<div style="display: grid; grid-template-columns: 2.5fr 0.8fr 1fr 34px; gap: 10px; font-size: 11px; font-weight: 700; color: var(--vpdl-text-muted); margin-bottom: 6px;">
+				<span><?php esc_html_e( 'Description', 'vpdl-management' ); ?></span>
+				<span><?php esc_html_e( 'Qty', 'vpdl-management' ); ?></span>
+				<span><?php printf( esc_html__( 'Unit Fee (%s)', 'vpdl-management' ), esc_html( $currency ) ); ?></span>
+				<span></span>
+			</div>
+
+			<div id="vpdlQuoteItemsContainer" style="display: flex; flex-direction: column; gap: 10px;">
+				<div class="vpdl-quote-item-entry" style="display: grid; grid-template-columns: 2.5fr 0.8fr 1fr 34px; gap: 10px; align-items: center;">
+					<input type="text" name="items[0][description]" required placeholder="<?php esc_attr_e( 'e.g. Planning & Structural Design Package', 'vpdl-management' ); ?>" style="padding: 9px 12px; width: 100%;">
+					<input type="number" step="0.01" min="0.01" name="items[0][quantity]" class="vpdl-q-qty" value="1" required style="padding: 9px 12px; font-family: monospace; width: 100%;">
+					<input type="number" step="0.01" min="0.01" name="items[0][unit_price]" class="vpdl-q-price" value="0.00" required style="padding: 9px 12px; font-family: monospace; width: 100%;">
+					<input type="hidden" name="items[0][total]" class="vpdl-q-row-total" value="0.00">
+					<span></span>
+				</div>
 			</div>
 		</div>
 
@@ -115,20 +132,55 @@ $customers = is_array( $customers ) ? $customers : array();
 
 <script>
 (function() {
-	var qtyEl = document.getElementById('vpdl_quote_item_qty');
-	var priceEl = document.getElementById('vpdl_quote_item_price');
+	var container = document.getElementById('vpdlQuoteItemsContainer');
+	var addBtn = document.getElementById('vpdlAddQuoteLineBtn');
 	var subEl = document.getElementById('vpdl_quote_subtotal');
-	if (!qtyEl || !priceEl || !subEl) return;
+	if (!container || !subEl) return;
 
-	function syncSubtotalFromItem() {
-		var qty = parseFloat(qtyEl.value) || 0;
-		var price = parseFloat(priceEl.value) || 0;
-		if (qty > 0 && price > 0) {
-			subEl.value = (qty * price).toFixed(2);
-		}
+	var rowIdx = 1;
+
+	function recalculateAll() {
+		var rows = container.querySelectorAll('.vpdl-quote-item-entry');
+		var grandSub = 0;
+		rows.forEach(function(row) {
+			var qty = parseFloat(row.querySelector('.vpdl-q-qty').value) || 0;
+			var price = parseFloat(row.querySelector('.vpdl-q-price').value) || 0;
+			var lineTotal = Math.max(0, qty * price);
+			var totInput = row.querySelector('.vpdl-q-row-total');
+			if (totInput) {
+				totInput.value = lineTotal.toFixed(2);
+			}
+			grandSub += lineTotal;
+		});
+		subEl.value = grandSub.toFixed(2);
 	}
 
-	qtyEl.addEventListener('input', syncSubtotalFromItem);
-	priceEl.addEventListener('input', syncSubtotalFromItem);
+	container.addEventListener('input', recalculateAll);
+
+	if (addBtn) {
+		addBtn.addEventListener('click', function() {
+			var div = document.createElement('div');
+			div.className = 'vpdl-quote-item-entry';
+			div.style.cssText = 'display: grid; grid-template-columns: 2.5fr 0.8fr 1fr 34px; gap: 10px; align-items: center;';
+			div.innerHTML =
+				'<input type="text" name="items[' + rowIdx + '][description]" required placeholder="Service or deliverable description..." style="padding: 9px 12px; width: 100%;">' +
+				'<input type="number" step="0.01" min="0.01" name="items[' + rowIdx + '][quantity]" class="vpdl-q-qty" value="1" required style="padding: 9px 12px; font-family: monospace; width: 100%;">' +
+				'<input type="number" step="0.01" min="0.01" name="items[' + rowIdx + '][unit_price]" class="vpdl-q-price" value="0.00" required style="padding: 9px 12px; font-family: monospace; width: 100%;">' +
+				'<input type="hidden" name="items[' + rowIdx + '][total]" class="vpdl-q-row-total" value="0.00">' +
+				'<button type="button" class="vpdl-q-remove-row" title="Remove" style="height: 36px; width: 34px; border-radius: 6px; border: 1px solid rgba(239,68,68,0.3); background: rgba(239,68,68,0.08); color: #ef4444; cursor: pointer; font-weight: 800;">&times;</button>';
+			container.appendChild(div);
+			rowIdx++;
+		});
+	}
+
+	container.addEventListener('click', function(e) {
+		if (e.target && e.target.classList.contains('vpdl-q-remove-row')) {
+			var row = e.target.closest('.vpdl-quote-item-entry');
+			if (row) {
+				row.remove();
+				recalculateAll();
+			}
+		}
+	});
 })();
 </script>

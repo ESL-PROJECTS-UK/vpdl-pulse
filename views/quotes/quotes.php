@@ -1,14 +1,18 @@
 <?php
 /**
  * Router & Header Shell: VPDL Quotations Module
- * File: quotes/quotes.php
+ * File: views/quotes/quotes.php
  *
  * @package VPDLManagement
+ * @version 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
+
+$is_admin         = current_user_can( 'manage_options' );
+$can_create_quote = $is_admin || current_user_can( 'vpdl_create_quotes' );
 
 $base_url     = admin_url( 'admin.php?page=vpdl' );
 $quotes_base  = add_query_arg( 'view', 'quotes', $base_url );
@@ -32,6 +36,14 @@ if ( in_array( $subview, array( 'view', 'edit', 'delete' ), true ) && $active_qu
 	$subview = 'list';
 }
 
+if ( 'delete' === $subview && ! $is_admin ) {
+	$subview = 'list';
+}
+
+if ( in_array( $subview, array( 'add', 'edit' ), true ) && ! $can_create_quote ) {
+	$subview = 'list';
+}
+
 $subview_file_map = array(
 	'list'   => __DIR__ . '/page-list.php',
 	'add'    => __DIR__ . '/page-add.php',
@@ -44,7 +56,7 @@ $target_file = $subview_file_map[ $subview ] ?? $subview_file_map['list'];
 ?>
 
 <div class="vpdl-quotes-router-wrap" id="vpdlQuotesRouter">
-	<div class="vpdl-q-card vpdl-q-nav-bar" role="navigation" aria-label="<?php esc_attr_e( 'Quotations navigation', 'vpdl-management' ); ?>">
+	<div class="vpdl-q-card vpdl-q-nav-bar vpdl-no-print" role="navigation" aria-label="<?php esc_attr_e( 'Quotations navigation', 'vpdl-management' ); ?>">
 		<div class="vpdl-q-tabs" role="tablist">
 			<a
 				href="<?php echo esc_url( $quotes_base ); ?>"
@@ -57,7 +69,7 @@ $target_file = $subview_file_map[ $subview ] ?? $subview_file_map['list'];
 				<span><?php esc_html_e( 'All Quotations', 'vpdl-management' ); ?></span>
 			</a>
 
-			<?php if ( current_user_can( 'vpdl_create_quotes' ) || current_user_can( 'manage_options' ) ) : ?>
+			<?php if ( $can_create_quote ) : ?>
 				<a
 					href="<?php echo esc_url( $add_url ); ?>"
 					role="tab"

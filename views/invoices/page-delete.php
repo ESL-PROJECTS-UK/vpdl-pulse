@@ -4,14 +4,14 @@
  * File: views/invoices/page-delete.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.0.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-if ( ! $is_admin ) {
+if ( ! current_user_can( 'manage_options' ) ) {
 	wp_die( esc_html__( 'Forbidden: Administrator privileges required to delete invoices.', 'vpdl-management' ), 403 );
 }
 
@@ -33,7 +33,7 @@ $list_url = add_query_arg( 'sub', 'list', $base_url );
 
 if ( ! $inv_row ) :
 	?>
-	<div class="vpdl-inv-card vpdl-inv-table-wrap" style="text-align: center;">
+	<div class="vpdl-inv-card vpdl-inv-table-wrap" style="text-align: center; padding: 32px;">
 		<p style="color: var(--vpdl-text-muted); margin-bottom: 16px;"><?php esc_html_e( 'Requested invoice record was not found.', 'vpdl-management' ); ?></p>
 		<a href="<?php echo esc_url( $list_url ); ?>" class="vpdl-inv-btn-view" style="text-decoration: none; display: inline-flex; padding: 8px 16px;">
 			<?php echo vpdl_get_svg( 'arrow_left', '', 14 ); ?>

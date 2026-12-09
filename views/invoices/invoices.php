@@ -4,7 +4,7 @@
  * File: views/invoices/invoices.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -30,6 +30,10 @@ $business_name = (string) get_option( 'vpdl_business_name', 'VOLUME PLANNING AND
 $b_address     = (string) get_option( 'vpdl_address', 'London, England' );
 $b_phone       = (string) get_option( 'vpdl_phone', '+44 3333 445 807' );
 $b_email       = (string) get_option( 'vpdl_email', 'vpdl.uk@gmail.com' );
+$logo_url      = function_exists( 'vpdl_get_company_logo_url' ) ? vpdl_get_company_logo_url() : (string) get_option( 'vpdl_logo_url', 'https://pulse.vpdl.co.uk/wp-content/uploads/2026/12/logo.png' );
+if ( empty( $logo_url ) ) {
+	$logo_url = 'https://pulse.vpdl.co.uk/wp-content/uploads/2026/12/logo.png';
+}
 
 $bank_name     = (string) get_option( 'vpdl_bank_name', 'Barclays Bank UK PLC' );
 $bank_acc_name = (string) get_option( 'vpdl_bank_account_name', $business_name );
@@ -39,7 +43,7 @@ $bank_iban     = (string) get_option( 'vpdl_bank_iban', '' );
 $bank_swift    = (string) get_option( 'vpdl_bank_swift', '' );
 
 $base_url = admin_url( 'admin.php?page=vpdl&view=invoices' );
-$is_admin = current_user_can( 'manage_options' ) || current_user_can( 'vpdl_manage_settings' );
+$is_admin = current_user_can( 'manage_options' );
 
 // Determine active sub-page (supports legacy 'tab' URLs seamlessly).
 $raw_sub = isset( $_GET['sub'] ) ? sanitize_key( wp_unslash( $_GET['sub'] ) ) : '';
@@ -53,7 +57,12 @@ if ( empty( $raw_sub ) ) {
 
 $valid_subs  = array( 'list', 'create', 'view', 'edit', 'delete' );
 $current_sub = in_array( $raw_sub, $valid_subs, true ) ? $raw_sub : 'list';
-$msg_code    = isset( $_GET['msg'] ) ? sanitize_key( wp_unslash( $_GET['msg'] ) ) : '';
+
+if ( 'delete' === $current_sub && ! $is_admin ) {
+	$current_sub = 'list';
+}
+
+$msg_code = isset( $_GET['msg'] ) ? sanitize_key( wp_unslash( $_GET['msg'] ) ) : '';
 
 // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 $total_invoices = (int) $wpdb->get_var( "SELECT COUNT(id) FROM {$t_inv}" );
@@ -63,6 +72,8 @@ $alerts = array(
 	'invoice_created'  => array( 'msg' => __( 'Invoice generated and assigned access token.', 'vpdl-management' ), 'type' => 'success' ),
 	'invoice_updated'  => array( 'msg' => __( 'Invoice details updated successfully.', 'vpdl-management' ), 'type' => 'success' ),
 	'invoice_deleted'  => array( 'msg' => __( 'Invoice record permanently deleted.', 'vpdl-management' ), 'type' => 'success' ),
+	'bulk_deleted'     => array( 'msg' => __( 'Selected invoices permanently deleted.', 'vpdl-management' ), 'type' => 'success' ),
+	'bulk_updated'     => array( 'msg' => __( 'Selected invoices updated successfully.', 'vpdl-management' ), 'type' => 'success' ),
 	'inv_exists'       => array( 'msg' => __( 'An invoice has already been generated for this quotation.', 'vpdl-management' ), 'type' => 'error' ),
 	'receipt_created'  => array( 'msg' => __( 'Invoice marked as Paid. Official Payment Receipt generated.', 'vpdl-management' ), 'type' => 'success' ),
 	'status_updated'   => array( 'msg' => __( 'Invoice payment status updated successfully.', 'vpdl-management' ), 'type' => 'success' ),
@@ -73,14 +84,14 @@ $alerts = array(
 <div class="vpdl-inv-container" id="vpdlInvoicesModule">
 
 	<?php if ( isset( $alerts[ $msg_code ] ) ) : ?>
-		<div class="vpdl-inv-alert <?php echo 'error' === $alerts[ $msg_code ]['type'] ? 'vpdl-inv-alert-error' : 'vpdl-inv-alert-success'; ?>">
+		<div class="vpdl-inv-alert vpdl-no-print <?php echo 'error' === $alerts[ $msg_code ]['type'] ? 'vpdl-inv-alert-error' : 'vpdl-inv-alert-success'; ?>">
 			<?php echo vpdl_get_svg( 'error' === $alerts[ $msg_code ]['type'] ? 'close' : 'check', '', 16 ); ?>
 			<span><?php echo esc_html( $alerts[ $msg_code ]['msg'] ); ?></span>
 		</div>
 	<?php endif; ?>
 
 	<!-- Header Panel -->
-	<div class="vpdl-inv-card vpdl-inv-header-card">
+	<div class="vpdl-inv-card vpdl-inv-header-card vpdl-no-print">
 		<div class="vpdl-inv-header-left">
 			<div class="vpdl-inv-header-icon">
 				<?php echo vpdl_get_svg( 'invoice', '', 22 ); ?>
@@ -106,7 +117,7 @@ $alerts = array(
 	</div>
 
 	<!-- Separate Sub-Pages Navigation Bar -->
-	<nav class="vpdl-inv-tab-nav" aria-label="<?php esc_attr_e( 'Invoices Pages', 'vpdl-management' ); ?>">
+	<nav class="vpdl-inv-tab-nav vpdl-no-print" aria-label="<?php esc_attr_e( 'Invoices Pages', 'vpdl-management' ); ?>">
 		<a href="<?php echo esc_url( add_query_arg( 'sub', 'list', $base_url ) ); ?>" class="vpdl-inv-tab-btn <?php echo in_array( $current_sub, array( 'list', 'view', 'edit', 'delete' ), true ) ? 'is-active' : ''; ?>" style="text-decoration: none;">
 			<?php echo vpdl_get_svg( 'invoice', '', 18 ); ?>
 			<span><?php esc_html_e( 'All Invoices', 'vpdl-management' ); ?> (<?php echo esc_html( number_format( $total_invoices ) ); ?>)</span>

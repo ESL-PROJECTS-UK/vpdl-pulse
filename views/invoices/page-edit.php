@@ -4,11 +4,15 @@
  * File: views/invoices/page-edit.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.0.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
+}
+
+if ( ! current_user_can( 'vpdl_manage_invoices' ) && ! current_user_can( 'manage_options' ) ) {
+	wp_die( esc_html__( 'You do not have permission to edit invoices.', 'vpdl-management' ), 403 );
 }
 
 $invoice_id = isset( $_GET['invoice_id'] ) ? absint( $_GET['invoice_id'] ) : 0;
@@ -29,7 +33,7 @@ $list_url = add_query_arg( 'sub', 'list', $base_url );
 
 if ( ! $inv_row ) :
 	?>
-	<div class="vpdl-inv-card vpdl-inv-table-wrap" style="text-align: center;">
+	<div class="vpdl-inv-card vpdl-inv-table-wrap" style="text-align: center; padding: 32px;">
 		<p style="color: var(--vpdl-text-muted); margin-bottom: 16px;"><?php esc_html_e( 'Requested invoice record was not found.', 'vpdl-management' ); ?></p>
 		<a href="<?php echo esc_url( $list_url ); ?>" class="vpdl-inv-btn-view" style="text-decoration: none; display: inline-flex; padding: 8px 16px;">
 			<?php echo vpdl_get_svg( 'arrow_left', '', 14 ); ?>
@@ -50,7 +54,7 @@ $curr_status = ! empty( $inv_row->payment_status ) ? (string) $inv_row->payment_
 				<?php printf( esc_html__( 'Edit Invoice (%s)', 'vpdl-management' ), esc_html( (string) $inv_row->invoice_number ) ); ?>
 			</h3>
 			<p style="margin: 4px 0 0 0; font-size: 12px; color: var(--vpdl-text-muted);">
-				<?php echo esc_html( ! empty( $inv_row->customer_name ) ? (string) $inv_row->customer_name : __( 'Unknown Client', 'vpdl-management' ) ); ?> • <?php echo esc_html( $currency . number_format( (float) $inv_row->grand_total, 2 ) ); ?>
+				<?php echo esc_html( ! empty( $inv_row->customer_name ) ? (string) $inv_row->customer_name : __( 'Unknown Client', 'vpdl-management' ) ); ?> &bull; <?php echo esc_html( $currency . number_format( (float) $inv_row->grand_total, 2 ) ); ?>
 			</p>
 		</div>
 		<a href="<?php echo esc_url( $list_url ); ?>" class="vpdl-inv-btn-view" style="text-decoration: none; padding: 8px 14px;">

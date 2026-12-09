@@ -4,7 +4,7 @@
  * File: views/pipeline/page-edit.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -51,12 +51,12 @@ $curr_notes       = $inq_row ? (string) $inq_row->notes : '';
 ?>
 
 <div class="vpdl-pipe-panel" style="padding: 26px; max-width: 780px; margin: 0 auto;">
-	<div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--vpdl-border-color); padding-bottom: 14px; margin-bottom: 20px;">
+	<div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--vpdl-border-color); padding-bottom: 14px; margin-bottom: 20px; gap: 12px; flex-wrap: wrap;">
 		<div>
 			<h3 style="margin: 0; font-size: 16px; font-weight: 800; color: var(--vpdl-text-main);">
 				<?php esc_html_e( 'Edit Pipeline Stage & Case Details', 'vpdl-management' ); ?>
 				<?php if ( $cust_row ) : ?>
-					• <span style="color: var(--vpdl-accent);"><?php echo esc_html( (string) $cust_row->name ); ?></span>
+					— <span style="color: var(--vpdl-accent);"><?php echo esc_html( (string) $cust_row->name ); ?></span>
 				<?php endif; ?>
 			</h3>
 			<p style="margin: 4px 0 0 0; font-size: 12px; color: var(--vpdl-text-muted);">
@@ -77,8 +77,8 @@ $curr_notes       = $inq_row ? (string) $inq_row->notes : '';
 
 		<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 16px;">
 			<div>
-				<label for="pipe_edit_category" style="display: block; font-size: 12.5px; font-weight: 700; margin-bottom: 6px;"><?php esc_html_e( 'Discipline / Service Head', 'vpdl-management' ); ?></label>
-				<input type="text" name="service_category" id="pipe_edit_category" value="<?php echo esc_attr( $curr_cat ); ?>" style="width: 100%; padding: 9px 12px;">
+				<label for="pipe_edit_category" style="display: block; font-size: 12.5px; font-weight: 700; margin-bottom: 6px;"><?php esc_html_e( 'Discipline / Service Head', 'vpdl-management' ); ?> *</label>
+				<input type="text" name="service_category" id="pipe_edit_category" value="<?php echo esc_attr( $curr_cat ); ?>" required style="width: 100%; padding: 9px 12px;">
 			</div>
 
 			<div>

@@ -3,7 +3,7 @@
  * Plugin Name:       VPDL Project Management & CRM Operating System
  * Plugin URI:        https://devnahian.com/vpdl-management
  * Description:       Enterprise Civil, Structural & Architectural CRM, Supplier PO Flow, Automated Payment Receipts, Consultant Reporting & Quotation Engine with Hardened Security.
- * Version:           1.1.0
+ * Version:           1.2.0
  * Author:            Abdullah Nahian
  * Author URI:        https://vpdl.co.uk
  * License:           GPL-2.0-or-later
@@ -20,15 +20,19 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'VPDL_VERSION', '1.1.0' );
+define( 'VPDL_VERSION', '1.2.0' );
 define( 'VPDL_FILE', __FILE__ );
 define( 'VPDL_PATH', plugin_dir_path( __FILE__ ) );
 define( 'VPDL_URL', plugin_dir_url( __FILE__ ) );
+define( 'VPDL_DEFAULT_LOGO', 'https://pulse.vpdl.co.uk/wp-content/uploads/2026/12/logo.png' );
 
 /**
  * 1. Modular Subsystem Includes
  */
 require_once VPDL_PATH . 'inc/database.php';
+require_once VPDL_PATH . 'inc/email-pdf.php';
+require_once VPDL_PATH . 'inc/menu.php';
+require_once VPDL_PATH . 'inc/rest-api.php';
 
 /**
  * 2. Activation Hooks & Network Provisioning
@@ -116,9 +120,7 @@ function vpdl_sync_user_caps( $u_id, $role_slug ) {
 		return;
 	}
 
-	if ( ! get_role( 'vpdl_manager' ) ) {
-		add_role( 'vpdl_manager', __( 'VPDL Operations Manager', 'vpdl-management' ), array( 'read' => true ) );
-	}
+	vpdl_setup_roles_and_caps();
 
 	$u->set_role( $role_slug );
 	$u->add_cap( 'read' );
@@ -156,7 +158,17 @@ function vpdl_load_textdomain() {
 }
 
 /**
- * Helper: Recursively sanitize line item structures from POST arrays
+ * Helper: Resolve active corporate logo URL with official fallback.
+ *
+ * @return string
+ */
+function vpdl_get_company_logo_url() {
+	$logo_url = (string) get_option( 'vpdl_logo_url', '' );
+	return ! empty( $logo_url ) ? $logo_url : VPDL_DEFAULT_LOGO;
+}
+
+/**
+ * Helper: Recursively sanitize line item structures from POST arrays and recalculate exact totals.
  *
  * @param array $items Raw submitted items.
  * @return array
@@ -168,16 +180,67 @@ function vpdl_sanitize_items_payload( $items ) {
 	$sanitized = array();
 	foreach ( $items as $key => $item ) {
 		if ( is_array( $item ) ) {
+			$desc            = isset( $item['description'] ) ? sanitize_text_field( wp_unslash( $item['description'] ) ) : ( isset( $item['desc'] ) ? sanitize_text_field( wp_unslash( $item['desc'] ) ) : '' );
+			$category        = isset( $item['category'] ) ? sanitize_text_field( wp_unslash( $item['category'] ) ) : '';
+			$quantity        = isset( $item['quantity'] ) ? max( 0, floatval( $item['quantity'] ) ) : ( isset( $item['qty'] ) ? max( 0, floatval( $item['qty'] ) ) : 1 );
+			$unit_price      = isset( $item['unit_price'] ) ? floatval( $item['unit_price'] ) : ( isset( $item['price'] ) ? floatval( $item['price'] ) : 0.00 );
+			$submitted_total = isset( $item['total'] ) ? floatval( $item['total'] ) : 0.00;
+
+			$calculated_total = round( $quantity * $unit_price, 2 );
+			$final_total      = ( $calculated_total > 0 || $unit_price > 0 ) ? $calculated_total : round( $submitted_total, 2 );
+
+			if ( '' === $desc && $final_total <= 0 ) {
+				continue;
+			}
+
 			$sanitized[ sanitize_key( $key ) ] = array(
-				'description' => isset( $item['description'] ) ? sanitize_text_field( wp_unslash( $item['description'] ) ) : ( isset( $item['desc'] ) ? sanitize_text_field( wp_unslash( $item['desc'] ) ) : '' ),
-				'category'    => isset( $item['category'] ) ? sanitize_text_field( wp_unslash( $item['category'] ) ) : '',
-				'quantity'    => isset( $item['quantity'] ) ? floatval( $item['quantity'] ) : ( isset( $item['qty'] ) ? floatval( $item['qty'] ) : 1 ),
-				'unit_price'  => isset( $item['unit_price'] ) ? floatval( $item['unit_price'] ) : ( isset( $item['price'] ) ? floatval( $item['price'] ) : 0.00 ),
-				'total'       => isset( $item['total'] ) ? floatval( $item['total'] ) : 0.00,
+				'description' => $desc,
+				'category'    => $category,
+				'quantity'    => $quantity,
+				'unit_price'  => round( $unit_price, 2 ),
+				'total'       => $final_total,
 			);
 		}
 	}
 	return $sanitized;
+}
+
+/**
+ * Helper: Calculate verified subtotal from sanitized items array.
+ *
+ * @param array $clean_items Sanitized items array.
+ * @param float $fallback    Fallback submitted subtotal if items array is empty.
+ * @return float
+ */
+function vpdl_calculate_verified_subtotal( $clean_items, $fallback = 0.00 ) {
+	if ( ! empty( $clean_items ) && is_array( $clean_items ) ) {
+		$sum = 0.00;
+		foreach ( $clean_items as $item ) {
+			$sum += isset( $item['total'] ) ? (float) $item['total'] : 0.00;
+		}
+		if ( $sum > 0 ) {
+			return round( $sum, 2 );
+		}
+	}
+	return round( max( 0, (float) $fallback ), 2 );
+}
+
+/**
+ * Helper: Validate YYYY-MM-DD date string safely.
+ *
+ * @param string $date_str Raw date string.
+ * @param string $default  Fallback date string.
+ * @return string
+ */
+function vpdl_validate_date_ymd( $date_str, $default = '' ) {
+	$date_str = sanitize_text_field( (string) $date_str );
+	if ( preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date_str ) ) {
+		$parts = explode( '-', $date_str );
+		if ( checkdate( (int) $parts[1], (int) $parts[2], (int) $parts[0] ) ) {
+			return $date_str;
+		}
+	}
+	return $default;
 }
 
 /**
@@ -228,21 +291,57 @@ function vpdl_generate_receipt_for_invoice( $invoice_id, $method = 'Bank Transfe
 		array( '%s', '%d', '%d', '%f', '%s', '%s', '%s', '%s' )
 	);
 
-	$wpdb->insert(
-		$t_accounts,
-		array(
-			'title'         => 'Settlement for Invoice ' . $inv->invoice_number,
-			'type'          => 'Income',
-			'amount'        => $inv->grand_total,
-			'vat_collected' => $inv->vat_amount,
-			'reference_id'  => $inv->invoice_number,
-			'entry_date'    => current_time( 'Y-m-d' ),
-		),
-		array( '%s', '%s', '%f', '%f', '%s', '%s' )
-	);
+	$ledger_exists = $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$t_accounts} WHERE type = 'Income' AND reference_id = %s", $inv->invoice_number ) );
+	if ( ! $ledger_exists ) {
+		$wpdb->insert(
+			$t_accounts,
+			array(
+				'title'         => 'Settlement for Invoice ' . $inv->invoice_number,
+				'type'          => 'Income',
+				'amount'        => $inv->subtotal,
+				'vat_collected' => $inv->vat_amount,
+				'reference_id'  => $inv->invoice_number,
+				'entry_date'    => current_time( 'Y-m-d' ),
+			),
+			array( '%s', '%s', '%f', '%f', '%s', '%s' )
+		);
+	}
 	// phpcs:enable
 
 	return true;
+}
+
+/**
+ * Helper: Revoke Receipt & Ledger Income Entry when an Invoice is reverted to Unpaid/Cancelled.
+ *
+ * @param int $invoice_id Invoice ID.
+ */
+function vpdl_revoke_receipt_for_invoice( $invoice_id ) {
+	global $wpdb;
+	$t_inv      = $wpdb->prefix . 'vpdl_invoices';
+	$t_receipts = $wpdb->prefix . 'vpdl_receipts';
+	$t_accounts = $wpdb->prefix . 'vpdl_accounts';
+
+	$invoice_id = absint( $invoice_id );
+	if ( $invoice_id <= 0 ) {
+		return;
+	}
+
+	// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	$inv = $wpdb->get_row( $wpdb->prepare( "SELECT invoice_number FROM {$t_inv} WHERE id = %d", $invoice_id ) );
+	$wpdb->delete( $t_receipts, array( 'invoice_id' => $invoice_id ), array( '%d' ) );
+
+	if ( $inv && ! empty( $inv->invoice_number ) ) {
+		$wpdb->delete(
+			$t_accounts,
+			array(
+				'type'         => 'Income',
+				'reference_id' => $inv->invoice_number,
+			),
+			array( '%s', '%s' )
+		);
+	}
+	// phpcs:enable
 }
 
 /**
@@ -292,7 +391,7 @@ function vpdl_build_quote_whatsapp_url( $quote, $customer = null ) {
 		'Dear ' . $client_name . ',',
 		'Subtotal: ' . $currency . $subtotal . ' | VAT: ' . $currency . $vat,
 		'*Total Estimate: ' . $currency . $grand_total . '*',
-		'View full quote: ' . $share_url,
+		'View & Download PDF: ' . $share_url,
 	);
 
 	$phone = ( $customer && ! empty( $customer->phone ) ) ? vpdl_normalize_whatsapp_phone( $customer->phone ) : '';
@@ -303,168 +402,6 @@ function vpdl_build_quote_whatsapp_url( $quote, $customer = null ) {
 	}
 
 	return 'https://api.whatsapp.com/send?' . http_build_query( $query, '', '&', PHP_QUERY_RFC3986 );
-}
-
-/**
- * Native WordPress PHPMailer SMTP Configuration (No third-party plugin required).
- * Configure via wp-config.php constants or WordPress options:
- * VPDL_SMTP_HOST, VPDL_SMTP_PORT, VPDL_SMTP_SECURE ('tls'|'ssl'|''), VPDL_SMTP_USER, VPDL_SMTP_PASS, VPDL_SMTP_FROM
- *
- * @param PHPMailer\PHPMailer\PHPMailer $phpmailer PHPMailer instance.
- */
-add_action( 'phpmailer_init', 'vpdl_configure_native_smtp' );
-function vpdl_configure_native_smtp( $phpmailer ) {
-	$host   = defined( 'VPDL_SMTP_HOST' ) ? (string) VPDL_SMTP_HOST : (string) get_option( 'vpdl_smtp_host', '' );
-	$port   = defined( 'VPDL_SMTP_PORT' ) ? (int) VPDL_SMTP_PORT : (int) get_option( 'vpdl_smtp_port', 587 );
-	$secure = defined( 'VPDL_SMTP_SECURE' ) ? (string) VPDL_SMTP_SECURE : (string) get_option( 'vpdl_smtp_secure', 'tls' );
-	$user   = defined( 'VPDL_SMTP_USER' ) ? (string) VPDL_SMTP_USER : (string) get_option( 'vpdl_smtp_user', '' );
-	$pass   = defined( 'VPDL_SMTP_PASS' ) ? (string) VPDL_SMTP_PASS : (string) get_option( 'vpdl_smtp_pass', '' );
-	$from   = defined( 'VPDL_SMTP_FROM' ) ? (string) VPDL_SMTP_FROM : (string) get_option( 'vpdl_email', get_option( 'admin_email' ) );
-
-	if ( empty( $host ) ) {
-		return;
-	}
-
-	$phpmailer->isSMTP();
-	$phpmailer->Host       = $host;
-	$phpmailer->Port       = $port > 0 ? $port : 587;
-	$phpmailer->SMTPSecure = in_array( strtolower( $secure ), array( 'tls', 'ssl' ), true ) ? strtolower( $secure ) : '';
-
-	if ( ! empty( $user ) && ! empty( $pass ) ) {
-		$phpmailer->SMTPAuth = true;
-		$phpmailer->Username = $user;
-		$phpmailer->Password = $pass;
-	} else {
-		$phpmailer->SMTPAuth = false;
-	}
-
-	if ( ! empty( $from ) && is_email( $from ) ) {
-		$b_name = (string) get_option( 'vpdl_business_name', 'VOLUME PLANNING AND DEVELOPMENTS LIMITED' );
-		try {
-			$phpmailer->setFrom( $from, wp_specialchars_decode( $b_name, ENT_QUOTES ), false );
-		} catch ( Exception $e ) {
-			$phpmailer->From = $from;
-		}
-	}
-}
-
-/**
- * Capture last wp_mail error message for diagnostics.
- *
- * @param WP_Error $wp_error Mail error object.
- */
-add_action( 'wp_mail_failed', 'vpdl_log_last_mail_error' );
-function vpdl_log_last_mail_error( $wp_error ) {
-	if ( is_wp_error( $wp_error ) ) {
-		set_transient( 'vpdl_last_mail_error', $wp_error->get_error_message(), 300 );
-	}
-}
-
-/**
- * Custom POST handler: Send quotation via wp_mail() without third-party plugins.
- */
-add_action( 'admin_post_vpdl_send_quote_email', 'vpdl_handle_send_quote_email' );
-function vpdl_handle_send_quote_email() {
-	if ( ! current_user_can( 'vpdl_create_quotes' ) && ! current_user_can( 'manage_options' ) ) {
-		wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
-	}
-
-	check_admin_referer( 'vpdl_send_quote_email_action', 'vpdl_quote_email_nonce' );
-
-	global $wpdb;
-	$t_quotes = $wpdb->prefix . 'vpdl_quotations';
-	$t_cust   = $wpdb->prefix . 'vpdl_customers';
-
-	$quote_id     = isset( $_POST['quote_id'] ) ? absint( $_POST['quote_id'] ) : 0;
-	$custom_email = isset( $_POST['recipient_email'] ) ? sanitize_email( wp_unslash( $_POST['recipient_email'] ) ) : '';
-	$is_test_send = ! empty( $_POST['is_test_send'] );
-	$referer      = wp_get_referer();
-	$base_url     = $referer ? $referer : admin_url( 'admin.php?page=vpdl&view=quotes' );
-
-	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-	$quote = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t_quotes} WHERE id = %d", $quote_id ) );
-	if ( ! $quote ) {
-		wp_safe_redirect( add_query_arg( array( 'msg' => 'err_missing_data' ), $base_url ) );
-		exit;
-	}
-
-	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-	$customer = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t_cust} WHERE id = %d", (int) $quote->customer_id ) );
-
-	$to_email = ! empty( $custom_email ) ? $custom_email : ( $customer ? sanitize_email( $customer->email ) : '' );
-	if ( empty( $to_email ) || ! is_email( $to_email ) ) {
-		wp_safe_redirect( add_query_arg( array( 'msg' => 'err_no_email' ), $base_url ) );
-		exit;
-	}
-
-	$currency   = (string) get_option( 'vpdl_currency', '£' );
-	$b_name     = (string) get_option( 'vpdl_business_name', 'VOLUME PLANNING AND DEVELOPMENTS LIMITED' );
-	$from_email = sanitize_email( (string) get_option( 'vpdl_email', get_option( 'admin_email' ) ) );
-	$share_url  = add_query_arg(
-		array(
-			'vpdl_view' => 'quote',
-			'token'     => $quote->access_token,
-		),
-		home_url( '/' )
-	);
-
-	$subject_prefix = $is_test_send ? '[TEST ESTIMATE] ' : '';
-	$subject        = $subject_prefix . $b_name . ' — Quotation ' . $quote->quote_number;
-
-	$items_html = '';
-	$decoded    = json_decode( (string) $quote->items_json, true );
-	if ( is_array( $decoded ) && ! empty( $decoded ) ) {
-		foreach ( $decoded as $row ) {
-			$desc        = esc_html( $row['description'] ?? ( $row['desc'] ?? 'Service Item' ) );
-			$qty         = esc_html( $row['quantity'] ?? ( $row['qty'] ?? 1 ) );
-			$tot         = number_format( (float) ( $row['total'] ?? ( $row['unit_price'] ?? 0 ) ), 2 );
-			$items_html .= '<tr><td style="padding:8px;border-bottom:1px solid #e2e8f0;">' . $desc . '</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;text-align:center;">' . $qty . '</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;text-align:right;font-family:monospace;">' . esc_html( $currency . $tot ) . '</td></tr>';
-		}
-	} else {
-		$items_html = '<tr><td colspan="2" style="padding:8px;border-bottom:1px solid #e2e8f0;">Quotation Scope</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;text-align:right;font-family:monospace;">' . esc_html( $currency . number_format( (float) $quote->subtotal, 2 ) ) . '</td></tr>';
-	}
-
-	$body = '<!DOCTYPE html><html><body style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;color:#0f172a;line-height:1.5;">'
-		. '<div style="max-width:640px;margin:0 auto;border:1px solid #e2e8f0;border-radius:10px;padding:24px;">'
-		. '<h2 style="margin:0 0 6px 0;">' . esc_html( $b_name ) . '</h2>'
-		. '<p style="margin:0 0 18px 0;color:#475569;font-size:13px;">Quotation Ref: <strong>' . esc_html( $quote->quote_number ) . '</strong></p>'
-		. '<p>Dear ' . esc_html( ( $customer && ! empty( $customer->name ) ) ? $customer->name : 'Client' ) . ',</p>'
-		. '<p>Please find your quotation / estimate summary below:</p>'
-		. '<table style="width:100%;border-collapse:collapse;margin:14px 0;font-size:13px;">'
-		. '<thead><tr style="background:#f8fafc;"><th style="padding:8px;text-align:left;">Description</th><th style="padding:8px;text-align:center;">Qty</th><th style="padding:8px;text-align:right;">Amount</th></tr></thead>'
-		. '<tbody>' . $items_html . '</tbody>'
-		. '</table>'
-		. '<p style="margin:6px 0;">Subtotal: <strong>' . esc_html( $currency . number_format( (float) $quote->subtotal, 2 ) ) . '</strong></p>'
-		. '<p style="margin:6px 0;">VAT: <strong>' . esc_html( $currency . number_format( (float) $quote->vat_amount, 2 ) ) . '</strong></p>'
-		. '<p style="margin:6px 0 18px 0;font-size:15px;">Total Estimate: <strong>' . esc_html( $currency . number_format( (float) $quote->grand_total, 2 ) ) . '</strong></p>'
-		. '<p><a href="' . esc_url( $share_url ) . '" style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:700;">View Full Quotation</a></p>'
-		. '<p style="font-size:12px;color:#64748b;margin-top:20px;">Direct Link: ' . esc_html( $share_url ) . '</p>'
-		. '</div></body></html>';
-
-	$headers = array( 'Content-Type: text/html; charset=UTF-8' );
-	if ( ! empty( $from_email ) && is_email( $from_email ) ) {
-		$headers[] = 'From: ' . wp_specialchars_decode( $b_name, ENT_QUOTES ) . ' <' . $from_email . '>';
-	}
-
-	delete_transient( 'vpdl_last_mail_error' );
-	$sent = wp_mail( $to_email, $subject, $body, $headers );
-
-	if ( $sent ) {
-		if ( ! $is_test_send && 'Draft' === $quote->status ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-			$wpdb->update( $t_quotes, array( 'status' => 'Sent' ), array( 'id' => $quote_id ), array( '%s' ), array( '%d' ) );
-		}
-		wp_safe_redirect( add_query_arg( array( 'msg' => 'quote_email_sent' ), $base_url ) );
-		exit;
-	}
-
-	$last_err = get_transient( 'vpdl_last_mail_error' );
-	if ( $last_err ) {
-		set_transient( 'vpdl_mail_fail_detail_' . get_current_user_id(), sanitize_text_field( $last_err ), 120 );
-	}
-
-	wp_safe_redirect( add_query_arg( array( 'msg' => 'err_email_failed' ), $base_url ) );
-	exit;
 }
 
 /**
@@ -542,27 +479,7 @@ function vpdl_get_svg( $icon_name, $class = '', $size = 20 ) {
 }
 
 /**
- * 5. Menu Registration
- */
-add_action( 'admin_menu', 'vpdl_register_menu' );
-function vpdl_register_menu() {
-	$menu_svg = 'data:image/svg+xml;base64,' . base64_encode(
-		'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#a7aaad" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4"/><path d="M10 10h4"/><path d="M10 14h4"/><path d="M10 18h4"/></svg>'
-	);
-
-	add_menu_page(
-		__( 'VPDL System', 'vpdl-management' ),
-		__( 'VPDL System', 'vpdl-management' ),
-		'vpdl_access_terminal',
-		'vpdl',
-		'vpdl_render_application',
-		$menu_svg,
-		2
-	);
-}
-
-/**
- * 6. Scoped Asset Loading
+ * 5. Scoped Asset Loading
  */
 add_action( 'admin_enqueue_scripts', 'vpdl_enqueue_assets' );
 function vpdl_enqueue_assets( $hook ) {
@@ -650,7 +567,7 @@ function vpdl_enqueue_assets( $hook ) {
 }
 
 /**
- * 7. Live Dashboard Metric Counts
+ * 6. Live Dashboard Metric Counts
  */
 function vpdl_get_dashboard_counts() {
 	global $wpdb;
@@ -703,14 +620,14 @@ function vpdl_get_dashboard_counts() {
 	$counts['scheduling']['alert']      = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t_inq} WHERE status = 'New'" );
 	$counts['personnel']['total']       = (int) count( get_users( array( 'role__in' => array( 'administrator', 'vpdl_manager', 'vpdl_salesman' ), 'fields' => 'ID' ) ) );
 	$counts['consultant_jobs']['total'] = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t_inq} WHERE assigned_consultant IS NOT NULL AND assigned_consultant > 0" );
-	$counts['consultant_jobs']['alert'] = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t_inq} WHERE assigned_consultant IS NOT NULL AND status IN ('New', 'In-Review')" );
+	$counts['consultant_jobs']['alert'] = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t_inq} WHERE assigned_consultant IS NOT NULL AND assigned_consultant > 0 AND status IN ('New', 'In-Review')" );
 	// phpcs:enable
 
 	return $counts;
 }
 
 /**
- * 8. Hardened Form Submissions Router
+ * 7. Hardened Form Submissions Router
  */
 add_action( 'admin_init', 'vpdl_handle_form_submissions' );
 function vpdl_handle_form_submissions() {
@@ -737,12 +654,13 @@ function vpdl_handle_form_submissions() {
 
 	$base_url = admin_url( 'admin.php?page=vpdl' );
 	$currency = (string) get_option( 'vpdl_currency', '£' );
-	$is_admin = current_user_can( 'manage_options' ) || current_user_can( 'vpdl_manage_settings' );
+	$is_admin = current_user_can( 'manage_options' );
+	$today    = current_time( 'Y-m-d' );
 
 	// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 
 	if ( 'save_customer' === $action ) {
-		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$name         = sanitize_text_field( wp_unslash( $_POST['name'] ?? '' ) );
@@ -783,10 +701,10 @@ function vpdl_handle_form_submissions() {
 		$wpdb->insert( $t_cust, $data, $format );
 		$new_cust_id = $wpdb->insert_id;
 
-		if ( ! empty( $_POST['service_category'] ) ) {
+		if ( $new_cust_id > 0 && ! empty( $_POST['service_category'] ) ) {
 			$category      = sanitize_text_field( wp_unslash( $_POST['service_category'] ) );
 			$consultant_id = absint( $_POST['assigned_consultant'] ?? 0 );
-			$consult_fee   = floatval( $_POST['consultant_fee'] ?? 0.00 );
+			$consult_fee   = round( max( 0, floatval( $_POST['consultant_fee'] ?? 0.00 ) ), 2 );
 			$notes         = sanitize_textarea_field( wp_unslash( $_POST['initial_notes'] ?? '' ) );
 
 			$inq_data   = array(
@@ -823,7 +741,7 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'save_supplier' === $action ) {
-		if ( ! current_user_can( 'vpdl_manage_suppliers' ) && ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'vpdl_manage_suppliers' ) && ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$company = sanitize_text_field( wp_unslash( $_POST['company_name'] ?? '' ) );
@@ -876,21 +794,28 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'create_purchase_order' === $action ) {
-		if ( ! current_user_can( 'vpdl_manage_po' ) && ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'vpdl_manage_po' ) && ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$supplier_id = absint( $_POST['supplier_id'] ?? 0 );
 		$project     = sanitize_text_field( wp_unslash( $_POST['related_project'] ?? '' ) );
-		$subtotal    = floatval( $_POST['subtotal'] ?? 0.00 );
+		$items_raw   = isset( $_POST['items'] ) && is_array( $_POST['items'] ) ? wp_unslash( $_POST['items'] ) : array();
+		$clean_items = vpdl_sanitize_items_payload( $items_raw );
+		$subtotal    = vpdl_calculate_verified_subtotal( $clean_items, floatval( $_POST['subtotal'] ?? 0.00 ) );
+
+		if ( $supplier_id <= 0 || $subtotal <= 0 ) {
+			wp_safe_redirect( add_query_arg( array( 'view' => 'purchase-orders', 'msg' => 'err_missing_data' ), $base_url ) );
+			exit;
+		}
+
 		$vat_rate    = floatval( get_option( 'vpdl_vat_rate', 20.00 ) );
-		$vat_amount  = ( $subtotal * $vat_rate ) / 100;
-		$grand_total = $subtotal + $vat_amount;
+		$vat_amount  = round( ( $subtotal * $vat_rate ) / 100, 2 );
+		$grand_total = round( $subtotal + $vat_amount, 2 );
 		$raw_status  = sanitize_text_field( wp_unslash( $_POST['status'] ?? 'Pending' ) );
 		$status      = in_array( $raw_status, array( 'Pending', 'Received', 'Overdue', 'Cancelled' ), true ) ? $raw_status : 'Pending';
-		$delivery    = sanitize_text_field( wp_unslash( $_POST['expected_delivery'] ?? current_time( 'Y-m-d' ) ) );
+		$delivery    = vpdl_validate_date_ymd( wp_unslash( $_POST['expected_delivery'] ?? '' ), $today );
 		$notes       = sanitize_textarea_field( wp_unslash( $_POST['notes'] ?? '' ) );
-		$items_raw   = isset( $_POST['items'] ) && is_array( $_POST['items'] ) ? wp_unslash( $_POST['items'] ) : array();
-		$items_json  = wp_json_encode( vpdl_sanitize_items_payload( $items_raw ) );
+		$items_json  = wp_json_encode( $clean_items );
 		$po_num      = 'VPDL-PO-' . strtoupper( current_time( 'Ym' ) ) . '-' . wp_rand( 1000, 9999 );
 
 		$wpdb->insert(
@@ -916,13 +841,15 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'create_quotation' === $action ) {
-		if ( ! current_user_can( 'vpdl_create_quotes' ) && ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'vpdl_create_quotes' ) && ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$customer_id = absint( $_POST['customer_id'] ?? 0 );
-		$subtotal    = floatval( $_POST['subtotal'] ?? 0.00 );
-		$total_sqm   = floatval( $_POST['total_sqm'] ?? 0.00 );
+		$total_sqm   = round( max( 0, floatval( $_POST['total_sqm'] ?? 0.00 ) ), 2 );
 		$return_view = isset( $_POST['return_view'] ) && 'schemes' === $_POST['return_view'] ? 'schemes' : 'quotes';
+		$items_raw   = isset( $_POST['items'] ) && is_array( $_POST['items'] ) ? wp_unslash( $_POST['items'] ) : array();
+		$clean_items = vpdl_sanitize_items_payload( $items_raw );
+		$subtotal    = vpdl_calculate_verified_subtotal( $clean_items, floatval( $_POST['subtotal'] ?? 0.00 ) );
 
 		if ( $customer_id <= 0 || $subtotal <= 0 ) {
 			wp_safe_redirect( add_query_arg( array( 'view' => $return_view, 'msg' => 'err_missing_data' ), $base_url ) );
@@ -930,10 +857,9 @@ function vpdl_handle_form_submissions() {
 		}
 
 		$vat_rate    = floatval( get_option( 'vpdl_vat_rate', 20.00 ) );
-		$vat_amount  = ( $subtotal * $vat_rate ) / 100;
-		$grand_total = $subtotal + $vat_amount;
-		$items_raw   = isset( $_POST['items'] ) && is_array( $_POST['items'] ) ? wp_unslash( $_POST['items'] ) : array();
-		$items_json  = wp_json_encode( vpdl_sanitize_items_payload( $items_raw ) );
+		$vat_amount  = round( ( $subtotal * $vat_rate ) / 100, 2 );
+		$grand_total = round( $subtotal + $vat_amount, 2 );
+		$items_json  = wp_json_encode( $clean_items );
 		$quote_num   = 'VPDL-Q-' . strtoupper( current_time( 'Ym' ) ) . '-' . wp_rand( 1000, 9999 );
 		$token       = wp_generate_password( 32, false, false );
 
@@ -959,12 +885,16 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'update_quotation' === $action ) {
-		if ( ! current_user_can( 'vpdl_create_quotes' ) && ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'vpdl_create_quotes' ) && ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
-		$quote_id  = absint( $_POST['quote_id'] ?? 0 );
-		$status    = sanitize_text_field( wp_unslash( $_POST['status'] ?? 'Draft' ) );
-		$total_sqm = floatval( $_POST['total_sqm'] ?? 0.00 );
+		$quote_id    = absint( $_POST['quote_id'] ?? 0 );
+		$return_view = isset( $_POST['return_view'] ) && 'quotes' === $_POST['return_view'] ? 'quotes' : 'schemes';
+		$raw_status  = sanitize_text_field( wp_unslash( $_POST['status'] ?? 'Draft' ) );
+		$allowed_st  = array( 'Draft', 'Sent', 'Accepted', 'Rejected', 'Invoiced', 'Converted' );
+		$status      = in_array( $raw_status, $allowed_st, true ) ? $raw_status : 'Draft';
+		$total_sqm   = round( max( 0, floatval( $_POST['total_sqm'] ?? 0.00 ) ), 2 );
+
 		if ( $quote_id > 0 ) {
 			$wpdb->update(
 				$t_quotes,
@@ -977,19 +907,20 @@ function vpdl_handle_form_submissions() {
 				array( '%d' )
 			);
 		}
-		wp_safe_redirect( add_query_arg( array( 'view' => 'schemes', 'msg' => 'quote_updated' ), $base_url ) );
+		wp_safe_redirect( add_query_arg( array( 'view' => $return_view, 'msg' => 'quote_updated' ), $base_url ) );
 		exit;
 	}
 
-	if ( 'delete_quotation' === $action ) {
+	if ( 'delete_quotation' === $action || 'delete_quote_record' === $action ) {
 		if ( ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
-		$del_id = absint( $_POST['quote_id'] ?? 0 );
+		$del_id      = absint( $_POST['quote_id'] ?? 0 );
+		$return_view = ( isset( $_POST['return_view'] ) && 'quotes' === $_POST['return_view'] ) || 'delete_quote_record' === $action ? 'quotes' : 'schemes';
 		if ( $del_id > 0 ) {
 			$wpdb->delete( $t_quotes, array( 'id' => $del_id ), array( '%d' ) );
 		}
-		wp_safe_redirect( add_query_arg( array( 'view' => 'schemes', 'msg' => 'quote_deleted' ), $base_url ) );
+		wp_safe_redirect( add_query_arg( array( 'view' => $return_view, 'msg' => 'quote_deleted' ), $base_url ) );
 		exit;
 	}
 
@@ -997,42 +928,37 @@ function vpdl_handle_form_submissions() {
 		if ( ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
-		update_option( 'vpdl_scheme1_rate', floatval( $_POST['scheme1_rate'] ?? 2250.00 ) );
+		update_option( 'vpdl_scheme1_rate', round( max( 0, floatval( $_POST['scheme1_rate'] ?? 2250.00 ) ), 2 ) );
 		update_option( 'vpdl_scheme1_desc', sanitize_textarea_field( wp_unslash( $_POST['scheme1_desc'] ?? '' ) ) );
-		update_option( 'vpdl_scheme2_rate', floatval( $_POST['scheme2_rate'] ?? 2500.00 ) );
+		update_option( 'vpdl_scheme2_rate', round( max( 0, floatval( $_POST['scheme2_rate'] ?? 2500.00 ) ), 2 ) );
 		update_option( 'vpdl_scheme2_desc', sanitize_textarea_field( wp_unslash( $_POST['scheme2_desc'] ?? '' ) ) );
-		update_option( 'vpdl_scheme3_rate', floatval( $_POST['scheme3_rate'] ?? 3500.00 ) );
+		update_option( 'vpdl_scheme3_rate', round( max( 0, floatval( $_POST['scheme3_rate'] ?? 3500.00 ) ), 2 ) );
 		update_option( 'vpdl_scheme3_desc', sanitize_textarea_field( wp_unslash( $_POST['scheme3_desc'] ?? '' ) ) );
 		wp_safe_redirect( add_query_arg( array( 'view' => 'schemes', 'msg' => 'tariff_updated' ), $base_url ) );
 		exit;
 	}
 
 	if ( 'create_invoice' === $action || 'create_direct_invoice' === $action ) {
-		if ( ! current_user_can( 'vpdl_manage_invoices' ) && ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'vpdl_manage_invoices' ) && ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$default_vat_rate = floatval( get_option( 'vpdl_vat_rate', 20.00 ) );
 		$customer_id      = absint( $_POST['customer_id'] ?? 0 );
 		$quote_id         = absint( $_POST['quote_id'] ?? 0 );
-		$status           = sanitize_text_field( wp_unslash( $_POST['payment_status'] ?? 'Unpaid' ) );
-		$vat_rate         = isset( $_POST['vat_treatment'] ) ? floatval( $_POST['vat_treatment'] ) : $default_vat_rate;
+		$raw_status       = sanitize_text_field( wp_unslash( $_POST['payment_status'] ?? 'Unpaid' ) );
+		$status           = in_array( $raw_status, array( 'Unpaid', 'Paid', 'Cancelled' ), true ) ? $raw_status : 'Unpaid';
+		$vat_rate         = isset( $_POST['vat_treatment'] ) ? max( 0, floatval( $_POST['vat_treatment'] ) ) : $default_vat_rate;
 		$items_raw        = isset( $_POST['items'] ) && is_array( $_POST['items'] ) ? wp_unslash( $_POST['items'] ) : array();
 		$clean_items      = vpdl_sanitize_items_payload( $items_raw );
-		$subtotal         = isset( $_POST['subtotal'] ) ? floatval( $_POST['subtotal'] ) : 0.00;
-
-		if ( $subtotal <= 0 && ! empty( $clean_items ) ) {
-			foreach ( $clean_items as $ci ) {
-				$subtotal += (float) ( $ci['total'] ?? ( $ci['unit_price'] ?? 0.00 ) );
-			}
-		}
+		$subtotal         = vpdl_calculate_verified_subtotal( $clean_items, floatval( $_POST['subtotal'] ?? 0.00 ) );
 
 		if ( $customer_id <= 0 || $subtotal <= 0 ) {
 			wp_safe_redirect( add_query_arg( array( 'view' => 'invoices', 'msg' => 'err_missing_data' ), $base_url ) );
 			exit;
 		}
 
-		$vat_amount  = ( $subtotal * $vat_rate ) / 100;
-		$grand_total = $subtotal + $vat_amount;
+		$vat_amount  = round( ( $subtotal * $vat_rate ) / 100, 2 );
+		$grand_total = round( $subtotal + $vat_amount, 2 );
 		$inv_num     = 'VPDL-INV-' . strtoupper( current_time( 'Ym' ) ) . '-' . wp_rand( 1000, 9999 );
 		$token       = wp_generate_password( 32, false, false );
 
@@ -1070,6 +996,7 @@ function vpdl_handle_form_submissions() {
 		}
 		$del_id = absint( $_POST['invoice_id'] ?? 0 );
 		if ( $del_id > 0 ) {
+			vpdl_revoke_receipt_for_invoice( $del_id );
 			$wpdb->delete( $t_inv, array( 'id' => $del_id ), array( '%d' ) );
 		}
 		wp_safe_redirect( add_query_arg( array( 'view' => 'invoices', 'msg' => 'invoice_deleted' ), $base_url ) );
@@ -1077,7 +1004,7 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'bulk_invoices_action' === $action ) {
-		if ( ! current_user_can( 'vpdl_manage_invoices' ) && ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'vpdl_manage_invoices' ) && ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$bulk_action = sanitize_key( wp_unslash( $_POST['bulk_action'] ?? '' ) );
@@ -1090,6 +1017,7 @@ function vpdl_handle_form_submissions() {
 				}
 				foreach ( $raw_ids as $id ) {
 					if ( $id > 0 ) {
+						vpdl_revoke_receipt_for_invoice( $id );
 						$wpdb->delete( $t_inv, array( 'id' => $id ), array( '%d' ) );
 					}
 				}
@@ -1102,6 +1030,8 @@ function vpdl_handle_form_submissions() {
 						$wpdb->update( $t_inv, array( 'payment_status' => $target_status ), array( 'id' => $id ), array( '%s' ), array( '%d' ) );
 						if ( 'Paid' === $target_status ) {
 							vpdl_generate_receipt_for_invoice( $id, 'Bulk Bank Settlement', 'Invoice ' );
+						} else {
+							vpdl_revoke_receipt_for_invoice( $id );
 						}
 					}
 				}
@@ -1114,17 +1044,17 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'save_account_entry' === $action || 'add_account_entry' === $action ) {
-		if ( ! current_user_can( 'manage_options' ) && ! current_user_can( 'vpdl_view_finances' ) ) {
+		if ( ! $is_admin && ! current_user_can( 'vpdl_view_finances' ) ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$title      = sanitize_text_field( wp_unslash( $_POST['title'] ?? '' ) );
 		$raw_type   = sanitize_text_field( wp_unslash( $_POST['type'] ?? 'Expense' ) );
 		$type       = in_array( $raw_type, array( 'Expense', 'Income' ), true ) ? $raw_type : 'Expense';
 		$category   = sanitize_text_field( wp_unslash( $_POST['expense_category'] ?? '' ) );
-		$amount     = floatval( $_POST['amount'] ?? 0.00 );
-		$vat        = isset( $_POST['vat_amount'] ) ? floatval( $_POST['vat_amount'] ) : floatval( $_POST['vat_collected'] ?? 0.00 );
+		$amount     = round( max( 0, floatval( $_POST['amount'] ?? 0.00 ) ), 2 );
+		$vat        = round( max( 0, isset( $_POST['vat_amount'] ) ? floatval( $_POST['vat_amount'] ) : floatval( $_POST['vat_collected'] ?? 0.00 ) ), 2 );
 		$ref        = sanitize_text_field( wp_unslash( $_POST['reference_id'] ?? '' ) );
-		$entry_date = sanitize_text_field( wp_unslash( $_POST['entry_date'] ?? current_time( 'Y-m-d' ) ) );
+		$entry_date = vpdl_validate_date_ymd( wp_unslash( $_POST['entry_date'] ?? '' ), $today );
 
 		if ( empty( $title ) || $amount <= 0 ) {
 			wp_safe_redirect( add_query_arg( array( 'view' => 'accounts', 'msg' => 'err_missing_data' ), $base_url ) );
@@ -1150,7 +1080,7 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'delete_account_entry' === $action ) {
-		if ( ! current_user_can( 'manage_options' ) && ! current_user_can( 'vpdl_view_finances' ) ) {
+		if ( ! $is_admin && ! current_user_can( 'vpdl_view_finances' ) ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$del_id = absint( $_POST['entry_id'] ?? 0 );
@@ -1175,12 +1105,12 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'update_pdm_case' === $action ) {
-		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$case_id     = absint( $_POST['inquiry_id'] ?? 0 );
 		$status      = sanitize_text_field( wp_unslash( $_POST['status'] ?? 'In Progress' ) );
-		$followup    = sanitize_text_field( wp_unslash( $_POST['next_followup_date'] ?? '' ) );
+		$followup    = vpdl_validate_date_ymd( wp_unslash( $_POST['next_followup_date'] ?? '' ), $today );
 		$notes       = sanitize_textarea_field( wp_unslash( $_POST['notes'] ?? '' ) );
 		$council_ref = sanitize_text_field( wp_unslash( $_POST['council_ref'] ?? '' ) );
 		$portal_link = esc_url_raw( wp_unslash( $_POST['portal_link'] ?? '' ) );
@@ -1214,7 +1144,7 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'book_pdm_service' === $action ) {
-		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$customer_id     = absint( $_POST['customer_id'] ?? 0 );
@@ -1225,7 +1155,7 @@ function vpdl_handle_form_submissions() {
 		$is_conservation = sanitize_text_field( wp_unslash( $_POST['is_conservation'] ?? 'No' ) );
 		$portal_link     = esc_url_raw( wp_unslash( $_POST['portal_link'] ?? '' ) );
 		$raw_notes       = sanitize_textarea_field( wp_unslash( $_POST['notes'] ?? '' ) );
-		$followup        = sanitize_text_field( wp_unslash( $_POST['next_followup_date'] ?? '' ) );
+		$followup        = vpdl_validate_date_ymd( wp_unslash( $_POST['next_followup_date'] ?? '' ), $today );
 
 		if ( $customer_id <= 0 || empty( $service_code ) ) {
 			wp_safe_redirect( add_query_arg( array( 'view' => 'pdm', 'msg' => 'err_missing_data' ), $base_url ) );
@@ -1252,7 +1182,7 @@ function vpdl_handle_form_submissions() {
 				'service_category'   => 'Planning Design (' . $service_code . ')',
 				'notes'              => $full_notes,
 				'status'             => 'Validation Pending',
-				'next_followup_date' => ! empty( $followup ) ? $followup : current_time( 'Y-m-d' ),
+				'next_followup_date' => $followup,
 				'created_by'         => wp_get_current_user()->display_name,
 			),
 			array( '%d', '%s', '%s', '%s', '%s', '%s' )
@@ -1263,12 +1193,12 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'update_sdm_case' === $action ) {
-		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$case_id   = absint( $_POST['inquiry_id'] ?? 0 );
 		$status    = sanitize_text_field( wp_unslash( $_POST['status'] ?? 'In Progress' ) );
-		$followup  = sanitize_text_field( wp_unslash( $_POST['next_followup_date'] ?? '' ) );
+		$followup  = vpdl_validate_date_ymd( wp_unslash( $_POST['next_followup_date'] ?? '' ), $today );
 		$bc_ref    = sanitize_text_field( wp_unslash( $_POST['bc_ref'] ?? '' ) );
 		$beam_span = sanitize_text_field( wp_unslash( $_POST['beam_span'] ?? '' ) );
 		$notes     = sanitize_textarea_field( wp_unslash( $_POST['notes'] ?? '' ) );
@@ -1302,7 +1232,7 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'book_sdm_service' === $action ) {
-		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$customer_id   = absint( $_POST['customer_id'] ?? 0 );
@@ -1313,7 +1243,7 @@ function vpdl_handle_form_submissions() {
 		$bc_ref        = sanitize_text_field( wp_unslash( $_POST['bc_ref'] ?? '' ) );
 		$beam_span     = sanitize_text_field( wp_unslash( $_POST['beam_span'] ?? '' ) );
 		$raw_notes     = sanitize_textarea_field( wp_unslash( $_POST['notes'] ?? '' ) );
-		$followup      = sanitize_text_field( wp_unslash( $_POST['next_followup_date'] ?? '' ) );
+		$followup      = vpdl_validate_date_ymd( wp_unslash( $_POST['next_followup_date'] ?? '' ), $today );
 
 		if ( $customer_id <= 0 || empty( $service_code ) ) {
 			wp_safe_redirect( add_query_arg( array( 'view' => 'sdm', 'msg' => 'err_missing_data' ), $base_url ) );
@@ -1341,7 +1271,7 @@ function vpdl_handle_form_submissions() {
 				'service_category'   => $final_service_title,
 				'notes'              => $full_notes,
 				'status'             => 'In Progress',
-				'next_followup_date' => ! empty( $followup ) ? $followup : current_time( 'Y-m-d' ),
+				'next_followup_date' => $followup,
 				'created_by'         => wp_get_current_user()->display_name,
 			),
 			array( '%d', '%s', '%s', '%s', '%s', '%s' )
@@ -1352,12 +1282,12 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'update_pmc_case' === $action ) {
-		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$case_id        = absint( $_POST['inquiry_id'] ?? 0 );
 		$status         = sanitize_text_field( wp_unslash( $_POST['status'] ?? 'In Progress' ) );
-		$followup       = sanitize_text_field( wp_unslash( $_POST['next_followup_date'] ?? '' ) );
+		$followup       = vpdl_validate_date_ymd( wp_unslash( $_POST['next_followup_date'] ?? '' ), $today );
 		$contractor     = sanitize_text_field( wp_unslash( $_POST['contractor_name'] ?? '' ) );
 		$contract_type  = sanitize_text_field( wp_unslash( $_POST['contract_type'] ?? '' ) );
 		$project_budget = sanitize_text_field( wp_unslash( $_POST['project_budget'] ?? '' ) );
@@ -1396,7 +1326,7 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'book_pmc_service' === $action ) {
-		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$customer_id    = absint( $_POST['customer_id'] ?? 0 );
@@ -1407,7 +1337,7 @@ function vpdl_handle_form_submissions() {
 		$site_cadence   = sanitize_text_field( wp_unslash( $_POST['site_cadence'] ?? 'Bi-Weekly Inspection' ) );
 		$project_budget = sanitize_text_field( wp_unslash( $_POST['project_budget'] ?? '' ) );
 		$raw_notes      = sanitize_textarea_field( wp_unslash( $_POST['notes'] ?? '' ) );
-		$followup       = sanitize_text_field( wp_unslash( $_POST['next_followup_date'] ?? '' ) );
+		$followup       = vpdl_validate_date_ymd( wp_unslash( $_POST['next_followup_date'] ?? '' ), $today );
 
 		if ( $customer_id <= 0 || empty( $service_code ) ) {
 			wp_safe_redirect( add_query_arg( array( 'view' => 'pmc', 'msg' => 'err_missing_data' ), $base_url ) );
@@ -1433,7 +1363,7 @@ function vpdl_handle_form_submissions() {
 				'service_category'   => $final_service_title,
 				'notes'              => $full_notes,
 				'status'             => 'In Progress',
-				'next_followup_date' => ! empty( $followup ) ? $followup : current_time( 'Y-m-d' ),
+				'next_followup_date' => $followup,
 				'created_by'         => wp_get_current_user()->display_name,
 			),
 			array( '%d', '%s', '%s', '%s', '%s', '%s' )
@@ -1444,12 +1374,12 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'update_bsm_case' === $action ) {
-		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$case_id        = absint( $_POST['inquiry_id'] ?? 0 );
 		$status         = sanitize_text_field( wp_unslash( $_POST['status'] ?? 'In Progress' ) );
-		$followup       = sanitize_text_field( wp_unslash( $_POST['next_followup_date'] ?? '' ) );
+		$followup       = vpdl_validate_date_ymd( wp_unslash( $_POST['next_followup_date'] ?? '' ), $today );
 		$adjoining_addr = sanitize_text_field( wp_unslash( $_POST['adjoining_address'] ?? '' ) );
 		$adjoining_name = sanitize_text_field( wp_unslash( $_POST['adjoining_name'] ?? '' ) );
 		$soc_ref        = sanitize_text_field( wp_unslash( $_POST['soc_ref'] ?? '' ) );
@@ -1488,7 +1418,7 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'book_bsm_service' === $action ) {
-		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'vpdl_manage_customers' ) && ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$customer_id    = absint( $_POST['customer_id'] ?? 0 );
@@ -1500,7 +1430,8 @@ function vpdl_handle_form_submissions() {
 		$adjoining_addr = sanitize_text_field( wp_unslash( $_POST['adjoining_address'] ?? '' ) );
 		$soc_ref        = sanitize_text_field( wp_unslash( $_POST['soc_ref'] ?? '' ) );
 		$raw_notes      = sanitize_textarea_field( wp_unslash( $_POST['notes'] ?? '' ) );
-		$followup       = sanitize_text_field( wp_unslash( $_POST['next_followup_date'] ?? '' ) );
+		$default_bsm_dt = gmdate( 'Y-m-d', strtotime( '+14 days', strtotime( $today ) ) );
+		$followup       = vpdl_validate_date_ymd( wp_unslash( $_POST['next_followup_date'] ?? '' ), $default_bsm_dt );
 
 		if ( $customer_id <= 0 || empty( $service_code ) ) {
 			wp_safe_redirect( add_query_arg( array( 'view' => 'bsm', 'msg' => 'err_missing_data' ), $base_url ) );
@@ -1531,7 +1462,7 @@ function vpdl_handle_form_submissions() {
 				'service_category'   => $final_service_title,
 				'notes'              => $full_notes,
 				'status'             => 'Notices Prepared',
-				'next_followup_date' => ! empty( $followup ) ? $followup : gmdate( 'Y-m-d', strtotime( '+14 days' ) ),
+				'next_followup_date' => $followup,
 				'created_by'         => wp_get_current_user()->display_name,
 			),
 			array( '%d', '%s', '%s', '%s', '%s', '%s' )
@@ -1557,7 +1488,7 @@ function vpdl_handle_form_submissions() {
 		}
 		$code = strtoupper( sanitize_text_field( wp_unslash( $_POST['code'] ?? '' ) ) );
 		$desc = sanitize_text_field( wp_unslash( $_POST['description'] ?? '' ) );
-		$fee  = floatval( $_POST['fee'] ?? 0.00 );
+		$fee  = round( max( 0, floatval( $_POST['fee'] ?? 0.00 ) ), 2 );
 
 		if ( empty( $code ) || empty( $desc ) ) {
 			wp_safe_redirect( add_query_arg( array( 'view' => $ret_view, 'msg' => 'err_missing_data' ), $base_url ) );
@@ -1590,7 +1521,7 @@ function vpdl_handle_form_submissions() {
 		$allowed_cats  = array( 'PDM', 'SDM', 'PMC', 'BSM' );
 		$service_id    = absint( $_POST['service_id'] ?? 0 );
 		$desc          = sanitize_text_field( wp_unslash( $_POST['description'] ?? '' ) );
-		$fee           = floatval( $_POST['fee'] ?? 0.00 );
+		$fee           = round( max( 0, floatval( $_POST['fee'] ?? 0.00 ) ), 2 );
 
 		if ( $is_global_srv ) {
 			$raw_cat  = strtoupper( sanitize_text_field( wp_unslash( $_POST['category'] ?? 'PDM' ) ) );
@@ -1634,7 +1565,7 @@ function vpdl_handle_form_submissions() {
 	$allowed_team_roles = array( 'administrator', 'vpdl_manager', 'vpdl_salesman' );
 
 	if ( 'switch_team_role' === $action ) {
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$target_uid = absint( $_POST['target_user_id'] ?? 0 );
@@ -1651,7 +1582,7 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'toggle_account_status' === $action ) {
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$target_uid = absint( $_POST['target_user_id'] ?? 0 );
@@ -1666,7 +1597,7 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'create_team_member' === $action ) {
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$username      = sanitize_user( wp_unslash( $_POST['user_login'] ?? '' ) );
@@ -1706,7 +1637,7 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'update_team_member' === $action ) {
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$user_id       = absint( $_POST['user_id'] ?? 0 );
@@ -1721,13 +1652,15 @@ function vpdl_handle_form_submissions() {
 			$role = 'vpdl_salesman';
 		}
 		if ( $user_id > 0 ) {
-			wp_update_user(
-				array(
-					'ID'           => $user_id,
-					'display_name' => $fullname,
-					'user_email'   => $email,
-				)
-			);
+			$update_data = array( 'ID' => $user_id );
+			if ( ! empty( $fullname ) ) {
+				$update_data['display_name'] = $fullname;
+			}
+			if ( is_email( $email ) ) {
+				$update_data['user_email'] = $email;
+			}
+			wp_update_user( $update_data );
+
 			if ( $user_id !== get_current_user_id() || 'administrator' === $role ) {
 				vpdl_sync_user_caps( $user_id, $role );
 			}
@@ -1740,7 +1673,7 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'delete_team_member' === $action ) {
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$user_id = absint( $_POST['user_id'] ?? 0 );
@@ -1753,7 +1686,7 @@ function vpdl_handle_form_submissions() {
 	}
 
 	if ( 'save_settings' === $action ) {
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! $is_admin ) {
 			wp_die( esc_html__( 'Forbidden.', 'vpdl-management' ), 403 );
 		}
 		$fields = array(
@@ -1795,7 +1728,7 @@ function vpdl_handle_form_submissions() {
 }
 
 /**
- * 9. Hardened Invoice Status Update & Quotes GET Actions Router
+ * 8. Hardened Invoice Status Update & Quotes GET Actions Router
  */
 add_action( 'admin_init', 'vpdl_handle_invoice_status_update' );
 function vpdl_handle_invoice_status_update() {
@@ -1816,6 +1749,8 @@ function vpdl_handle_invoice_status_update() {
 		$wpdb->update( $t_inv, array( 'payment_status' => $payment_status ), array( 'id' => $invoice_id ), array( '%s' ), array( '%d' ) );
 		if ( 'Paid' === $payment_status ) {
 			vpdl_generate_receipt_for_invoice( $invoice_id, 'Bank Settlement', 'Invoice ' );
+		} else {
+			vpdl_revoke_receipt_for_invoice( $invoice_id );
 		}
 	}
 	wp_safe_redirect( add_query_arg( array( 'page' => 'vpdl', 'view' => 'invoices', 'msg' => 'status_updated' ), admin_url( 'admin.php' ) ) );
@@ -1906,7 +1841,7 @@ function vpdl_handle_quote_get_actions() {
 }
 
 /**
- * 10. Ledger CSV Export
+ * 9. Ledger CSV Export
  */
 add_action( 'admin_init', 'vpdl_handle_ledger_csv_export' );
 function vpdl_handle_ledger_csv_export() {
@@ -1920,14 +1855,15 @@ function vpdl_handle_ledger_csv_export() {
 	global $wpdb;
 	$t_accounts = $wpdb->prefix . 'vpdl_accounts';
 	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-	$entries = $wpdb->get_results( "SELECT * FROM {$t_accounts} ORDER BY entry_date DESC" );
+	$entries = $wpdb->get_results( "SELECT * FROM {$t_accounts} ORDER BY entry_date DESC, id DESC" );
 
 	nocache_headers();
 	header( 'Content-Type: text/csv; charset=utf-8' );
 	header( 'Content-Disposition: attachment; filename=VPDL-Fiscal-Ledger-' . sanitize_file_name( current_time( 'Y-m-d' ) ) . '.csv' );
 
 	$output = fopen( 'php://output', 'w' );
-	fputcsv( $output, array( 'Transaction ID', 'Date', 'Type', 'Title / Payee', 'Amount (Ex. VAT)', 'Claimable VAT', 'Gross Amount', 'Reference' ) );
+	fwrite( $output, "\xEF\xBB\xBF" );
+	fputcsv( $output, array( 'Transaction ID', 'Date', 'Type', 'Title / Payee', 'Amount (Ex. VAT)', 'Claimable / Collected VAT', 'Gross Amount', 'Reference' ) );
 	foreach ( $entries as $row ) {
 		$gross = (float) $row->amount + (float) $row->vat_collected;
 		fputcsv(
@@ -1949,583 +1885,7 @@ function vpdl_handle_ledger_csv_export() {
 }
 
 /**
- * 11. Application Layout Shell & Whitelist Routing
- */
-function vpdl_render_application() {
-	if ( ! current_user_can( 'vpdl_access_terminal' ) && ! current_user_can( 'manage_options' ) ) {
-		wp_die( esc_html__( 'Unauthorized access.', 'vpdl-management' ), 403 );
-	}
-
-	$is_admin    = current_user_can( 'manage_options' );
-	$can_finance = $is_admin || current_user_can( 'vpdl_view_finances' );
-
-	$valid_views = array(
-		'dashboard',
-		'pipeline',
-		'customers',
-		'suppliers',
-		'purchase-orders',
-		'quotes',
-		'pdm',
-		'sdm',
-		'pmc',
-		'bsm',
-		'schemes',
-		'invoices',
-		'receipts',
-		'consultant-reports',
-		'services',
-		'accounts',
-		'team',
-		'reports',
-		'settings',
-	);
-
-	$admin_only_views   = array( 'services', 'team', 'settings' );
-	$finance_only_views = array( 'accounts', 'reports' );
-
-	$current_view = isset( $_GET['view'] ) ? sanitize_key( wp_unslash( $_GET['view'] ) ) : 'dashboard';
-	if ( ! in_array( $current_view, $valid_views, true ) ) {
-		$current_view = 'dashboard';
-	}
-	if ( ! $is_admin && in_array( $current_view, $admin_only_views, true ) ) {
-		$current_view = 'dashboard';
-	}
-	if ( ! $can_finance && in_array( $current_view, $finance_only_views, true ) ) {
-		$current_view = 'dashboard';
-	}
-
-	$base_url = admin_url( 'admin.php?page=vpdl' );
-	$msg_code = isset( $_GET['msg'] ) ? sanitize_key( wp_unslash( $_GET['msg'] ) ) : '';
-
-	$mail_fail_key  = 'vpdl_mail_fail_detail_' . get_current_user_id();
-	$mail_fail_text = (string) get_transient( $mail_fail_key );
-	if ( 'err_email_failed' === $msg_code && ! empty( $mail_fail_text ) ) {
-		delete_transient( $mail_fail_key );
-	}
-
-	$flash_map = array(
-		'customer_created'   => array( 'msg' => __( 'Customer profile and inquiry created successfully.', 'vpdl-management' ), 'type' => 'success' ),
-		'customer_updated'   => array( 'msg' => __( 'Customer record updated successfully.', 'vpdl-management' ), 'type' => 'success' ),
-		'customer_deleted'   => array( 'msg' => __( 'Customer record permanently deleted.', 'vpdl-management' ), 'type' => 'success' ),
-		'supplier_created'   => array( 'msg' => __( 'Supplier registered into the directory.', 'vpdl-management' ), 'type' => 'success' ),
-		'supplier_updated'   => array( 'msg' => __( 'Supplier details updated successfully.', 'vpdl-management' ), 'type' => 'success' ),
-		'supplier_deleted'   => array( 'msg' => __( 'Supplier record permanently deleted.', 'vpdl-management' ), 'type' => 'success' ),
-		'po_created'         => array( 'msg' => __( 'Purchase Order generated and logged into live ledger.', 'vpdl-management' ), 'type' => 'success' ),
-		'quote_created'      => array( 'msg' => __( 'Quotation generated and download link prepared.', 'vpdl-management' ), 'type' => 'success' ),
-		'quote_updated'      => array( 'msg' => __( 'Quotation updated successfully.', 'vpdl-management' ), 'type' => 'success' ),
-		'quote_deleted'      => array( 'msg' => __( 'Quotation proposal permanently removed from registry.', 'vpdl-management' ), 'type' => 'success' ),
-		'quote_email_sent'   => array( 'msg' => __( 'Quotation email dispatched via WordPress mail handler.', 'vpdl-management' ), 'type' => 'success' ),
-		'err_no_email'       => array( 'msg' => __( 'Recipient email is missing or invalid. Enter a test email address first.', 'vpdl-management' ), 'type' => 'error' ),
-		'err_email_failed'   => array(
-			'msg'  => ! empty( $mail_fail_text )
-				? sprintf( __( 'Email delivery failed: %s', 'vpdl-management' ), $mail_fail_text )
-				: __( 'Email delivery failed. Check server mail/SMTP configuration and try again.', 'vpdl-management' ),
-			'type' => 'error',
-		),
-		'tariff_added'       => array( 'msg' => __( 'Service tariff item added successfully.', 'vpdl-management' ), 'type' => 'success' ),
-		'tariff_updated'     => array( 'msg' => __( 'Tariff rate updated successfully.', 'vpdl-management' ), 'type' => 'success' ),
-		'tariff_deleted'     => array( 'msg' => __( 'Tariff item removed successfully.', 'vpdl-management' ), 'type' => 'success' ),
-		'invoice_created'    => array( 'msg' => __( 'Invoice generated and assigned access token.', 'vpdl-management' ), 'type' => 'success' ),
-		'invoice_deleted'    => array( 'msg' => __( 'Invoice permanently deleted.', 'vpdl-management' ), 'type' => 'success' ),
-		'bulk_deleted'       => array( 'msg' => __( 'Selected invoices permanently deleted.', 'vpdl-management' ), 'type' => 'success' ),
-		'bulk_updated'       => array( 'msg' => __( 'Selected invoices updated.', 'vpdl-management' ), 'type' => 'success' ),
-		'receipt_created'    => array( 'msg' => __( 'Invoice marked as Paid. Official Payment Receipt generated.', 'vpdl-management' ), 'type' => 'success' ),
-		'status_updated'     => array( 'msg' => __( 'Status updated successfully.', 'vpdl-management' ), 'type' => 'success' ),
-		'entry_saved'        => array( 'msg' => __( 'Financial transaction logged successfully.', 'vpdl-management' ), 'type' => 'success' ),
-		'entry_deleted'      => array( 'msg' => __( 'Financial transaction deleted.', 'vpdl-management' ), 'type' => 'success' ),
-		'case_booked'        => array( 'msg' => __( 'Service case booked and logged.', 'vpdl-management' ), 'type' => 'success' ),
-		'case_updated'       => array( 'msg' => __( 'Service case updated.', 'vpdl-management' ), 'type' => 'success' ),
-		'case_deleted'       => array( 'msg' => __( 'Service case deleted.', 'vpdl-management' ), 'type' => 'success' ),
-		'role_switched'      => array( 'msg' => __( 'User role updated.', 'vpdl-management' ), 'type' => 'success' ),
-		'account_suspended'  => array( 'msg' => __( 'Account suspended.', 'vpdl-management' ), 'type' => 'success' ),
-		'account_reinstated' => array( 'msg' => __( 'Account reinstated.', 'vpdl-management' ), 'type' => 'success' ),
-		'member_created'     => array( 'msg' => __( 'Team member created.', 'vpdl-management' ), 'type' => 'success' ),
-		'member_updated'     => array( 'msg' => __( 'Team member updated.', 'vpdl-management' ), 'type' => 'success' ),
-		'member_deleted'     => array( 'msg' => __( 'Team member deleted.', 'vpdl-management' ), 'type' => 'success' ),
-		'settings_saved'     => array( 'msg' => __( 'VPDL Configuration Updated.', 'vpdl-management' ), 'type' => 'success' ),
-		'err_forbidden'      => array( 'msg' => __( 'Security Error: Action not permitted.', 'vpdl-management' ), 'type' => 'error' ),
-		'err_missing_data'   => array( 'msg' => __( 'Required fields missing. Please review and try again.', 'vpdl-management' ), 'type' => 'error' ),
-		'err_self_demote'    => array( 'msg' => __( 'You cannot demote your own administrator account.', 'vpdl-management' ), 'type' => 'error' ),
-		'err_wp_error'       => array( 'msg' => __( 'Could not create user account. Check username or email.', 'vpdl-management' ), 'type' => 'error' ),
-		'tariff_exists'      => array( 'msg' => __( 'A tariff entry with this category, code, and description already exists.', 'vpdl-management' ), 'type' => 'error' ),
-	);
-
-	$views_with_local_alerts = array( 'accounts', 'bsm', 'invoices', 'pdm', 'pmc', 'sdm', 'services', 'schemes', 'team' );
-	$show_global_flash       = isset( $flash_map[ $msg_code ] ) && ! in_array( $current_view, $views_with_local_alerts, true );
-
-	$b_name = (string) get_option( 'vpdl_business_name', 'VOLUME PLANNING AND DEVELOPMENTS LIMITED' );
-	?>
-	<div class="vpdl-shell" id="vpdlAppShell" data-theme="light">
-		<style>
-			:root, [data-theme="light"] {
-				--vpdl-sidebar-bg: #ffffff;
-				--vpdl-sidebar-border: #e2e8f0;
-				--vpdl-sidebar-brand-text: #0f172a;
-				--vpdl-sidebar-text: #475569;
-				--vpdl-sidebar-text-hover: #0284c7;
-				--vpdl-sidebar-text-muted: #94a3b8;
-				--vpdl-sidebar-hover-bg: #f8fafc;
-				--vpdl-sidebar-active-bg: #f0f9ff;
-				--vpdl-sidebar-active-text: #0284c7;
-				--vpdl-sidebar-user-card: #f8fafc;
-				--vpdl-sidebar-user-name: #0f172a;
-				--vpdl-theme-btn-bg: #f1f5f9;
-				--vpdl-theme-btn-active: #ffffff;
-				--vpdl-theme-btn-shadow: 0 1px 3px rgba(0,0,0,0.1);
-				--vpdl-canvas-bg: #f8fafc;
-				--vpdl-topbar-bg: #ffffff;
-				--vpdl-card-bg: #ffffff;
-				--vpdl-border-color: #e2e8f0;
-				--vpdl-text-main: #0f172a;
-				--vpdl-text-muted: #64748b;
-				--vpdl-accent: #0284c7;
-				--vpdl-accent-hover: #0369a1;
-				--vpdl-input-bg: #ffffff;
-				--vpdl-input-border: #cbd5e1;
-				--vpdl-shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.04);
-			}
-
-			[data-theme="dark"] {
-				--vpdl-sidebar-bg: #0b0f19;
-				--vpdl-sidebar-border: #1f2937;
-				--vpdl-sidebar-brand-text: #f9fafb;
-				--vpdl-sidebar-text: #9ca3af;
-				--vpdl-sidebar-text-hover: #38bdf8;
-				--vpdl-sidebar-text-muted: #6b7280;
-				--vpdl-sidebar-hover-bg: rgba(255, 255, 255, 0.04);
-				--vpdl-sidebar-active-bg: rgba(56, 189, 248, 0.12);
-				--vpdl-sidebar-active-text: #38bdf8;
-				--vpdl-sidebar-user-card: rgba(255, 255, 255, 0.03);
-				--vpdl-sidebar-user-name: #f9fafb;
-				--vpdl-theme-btn-bg: rgba(0, 0, 0, 0.35);
-				--vpdl-theme-btn-active: #1f2937;
-				--vpdl-theme-btn-shadow: 0 1px 2px rgba(0,0,0,0.3);
-				--vpdl-canvas-bg: #070a12;
-				--vpdl-topbar-bg: #0b0f19;
-				--vpdl-card-bg: #0f172a;
-				--vpdl-border-color: #1f2937;
-				--vpdl-text-main: #f9fafb;
-				--vpdl-text-muted: #9ca3af;
-				--vpdl-accent: #38bdf8;
-				--vpdl-accent-hover: #0284c7;
-				--vpdl-input-bg: #111827;
-				--vpdl-input-border: #374151;
-				--vpdl-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.2);
-			}
-
-			html.wp-toolbar, body.toplevel_page_vpdl {
-				padding: 0 !important;
-				margin: 0 !important;
-				overflow-x: hidden !important;
-				overflow-y: hidden !important;
-				height: 100% !important;
-			}
-			.toplevel_page_vpdl #adminmenumain,
-			.toplevel_page_vpdl #wpadminbar,
-			.toplevel_page_vpdl #wpfooter {
-				display: none !important;
-			}
-			.toplevel_page_vpdl #wpcontent,
-			.toplevel_page_vpdl #wpbody,
-			.toplevel_page_vpdl #wpbody-content {
-				margin: 0 !important;
-				padding: 0 !important;
-				width: 100% !important;
-				max-width: 100% !important;
-				overflow-x: hidden !important;
-				overflow-y: hidden !important;
-				height: 100% !important;
-			}
-
-			.vpdl-shell {
-				display: flex !important;
-				width: 100% !important;
-				max-width: 100% !important;
-				height: 100vh !important;
-				max-height: 100vh !important;
-				overflow: hidden !important;
-				font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
-				background: var(--vpdl-canvas-bg);
-				color: var(--vpdl-text-main);
-				box-sizing: border-box;
-				position: relative;
-			}
-
-			.vpdl-nav-scroll-wrap {
-				scrollbar-width: thin;
-				scrollbar-color: rgba(148, 163, 184, 0.2) transparent;
-			}
-			.vpdl-nav-scroll-wrap::-webkit-scrollbar { width: 4px; }
-			.vpdl-nav-scroll-wrap::-webkit-scrollbar-thumb {
-				background: rgba(148, 163, 184, 0.2);
-				border-radius: 4px;
-			}
-
-			.vpdl-nav-item a {
-				display: flex;
-				align-items: center;
-				gap: 12px;
-				padding: 10px 14px;
-				color: var(--vpdl-sidebar-text);
-				text-decoration: none;
-				border-radius: 8px;
-				font-size: 13.5px;
-				font-weight: 500;
-				transition: all 0.15s ease;
-			}
-
-			.vpdl-nav-item a:hover {
-				color: var(--vpdl-sidebar-text-hover);
-				background: var(--vpdl-sidebar-hover-bg);
-			}
-			.vpdl-nav-item.vpdl-active a {
-				background: var(--vpdl-sidebar-active-bg) !important;
-				color: var(--vpdl-sidebar-active-text) !important;
-				font-weight: 700;
-			}
-
-			.vpdl-theme-btn {
-				background: transparent;
-				border: none;
-				cursor: pointer;
-				color: var(--vpdl-sidebar-text-muted);
-				display: flex;
-				align-items: center;
-				justify-content: center;
-				gap: 6px;
-				padding: 6px 12px;
-				border-radius: 6px;
-				font-size: 12px;
-				font-weight: 600;
-				transition: all 0.15s ease;
-				flex: 1;
-			}
-			.vpdl-theme-btn.vpdl-theme-active {
-				background: var(--vpdl-theme-btn-active) !important;
-				color: var(--vpdl-accent) !important;
-				box-shadow: var(--vpdl-theme-btn-shadow);
-			}
-
-			.vpdl-panel {
-				background: var(--vpdl-card-bg);
-				border: 1px solid var(--vpdl-border-color);
-				border-radius: 12px;
-				color: var(--vpdl-text-main);
-				box-shadow: var(--vpdl-shadow-sm);
-				box-sizing: border-box;
-			}
-
-			.vpdl-shell input, .vpdl-shell select, .vpdl-shell textarea {
-				background: var(--vpdl-input-bg) !important;
-				border: 1px solid var(--vpdl-input-border) !important;
-				color: var(--vpdl-text-main) !important;
-				border-radius: 8px !important;
-				font-size: 13.5px !important;
-				box-sizing: border-box;
-			}
-
-			.vpdl-shell input:focus, .vpdl-shell select:focus, .vpdl-shell textarea:focus {
-				outline: none !important;
-				border-color: var(--vpdl-accent) !important;
-				box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15) !important;
-			}
-
-			@media print {
-				html.wp-toolbar, body.toplevel_page_vpdl, .vpdl-shell, .vpdl-canvas {
-					height: auto !important;
-					max-height: none !important;
-					overflow: visible !important;
-					background: #ffffff !important;
-					color: #0f172a !important;
-				}
-				.vpdl-aside, .vpdl-canvas > header {
-					display: none !important;
-				}
-				.vpdl-canvas > div {
-					padding: 0 !important;
-					overflow: visible !important;
-				}
-			}
-		</style>
-
-		<aside class="vpdl-aside" style="width: 270px; min-width: 270px; height: 100vh; max-height: 100vh; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; box-sizing: border-box; padding: 20px 14px; background: var(--vpdl-sidebar-bg); border-right: 1px solid var(--vpdl-sidebar-border); color: var(--vpdl-sidebar-text); z-index: 20; transition: background 0.15s ease, border-color 0.15s ease;">
-			<div class="vpdl-nav-scroll-wrap" style="flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; min-height: 0; padding-right: 4px; margin-bottom: 12px;">
-				<div class="vpdl-brand" style="display: flex; align-items: center; gap: 12px; padding: 6px 8px 18px 8px; border-bottom: 1px solid var(--vpdl-sidebar-border); margin-bottom: 16px;">
-					<div style="width: 36px; height: 36px; border-radius: 8px; background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; font-size: 15px;">
-						V
-					</div>
-					<div>
-						<div style="font-size: 14.5px; font-weight: 800; color: var(--vpdl-sidebar-brand-text); letter-spacing: 0.2px;">VPDL LIMITED</div>
-						<div style="font-size: 10px; color: var(--vpdl-sidebar-text-muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; margin-top: 2px;">
-							<?php echo $is_admin ? esc_html__( 'Director Portal', 'vpdl-management' ) : esc_html__( 'Specialist Terminal', 'vpdl-management' ); ?>
-						</div>
-					</div>
-				</div>
-
-				<div class="vpdl-nav-group-title" style="font-size: 11px; font-weight: 700; color: var(--vpdl-sidebar-text-muted); text-transform: uppercase; letter-spacing: 0.6px; margin: 12px 10px 6px;"><?php esc_html_e( 'Core Suite', 'vpdl-management' ); ?></div>
-				<ul class="vpdl-nav" style="list-style: none; margin: 0; padding: 0;">
-					<li class="vpdl-nav-item <?php echo ( 'dashboard' === $current_view ) ? 'vpdl-active' : ''; ?>">
-						<a href="<?php echo esc_url( add_query_arg( 'view', 'dashboard', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'dashboard', '', 19 ); ?>
-							<span><?php esc_html_e( 'Dashboard', 'vpdl-management' ); ?></span>
-						</a>
-					</li>
-					<li class="vpdl-nav-item <?php echo ( 'pipeline' === $current_view ) ? 'vpdl-active' : ''; ?>">
-						<a href="<?php echo esc_url( add_query_arg( 'view', 'pipeline', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'pipeline', '', 19 ); ?>
-							<span><?php esc_html_e( 'Work Pipeline', 'vpdl-management' ); ?></span>
-						</a>
-					</li>
-					<li class="vpdl-nav-item <?php echo ( 'customers' === $current_view ) ? 'vpdl-active' : ''; ?>">
-						<a href="<?php echo esc_url( add_query_arg( 'view', 'customers', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'customers', '', 19 ); ?>
-							<span><?php esc_html_e( 'Clients & Leads', 'vpdl-management' ); ?></span>
-						</a>
-					</li>
-					<li class="vpdl-nav-item <?php echo ( 'suppliers' === $current_view ) ? 'vpdl-active' : ''; ?>">
-						<a href="<?php echo esc_url( add_query_arg( 'view', 'suppliers', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'supplier', '', 19 ); ?>
-							<span><?php esc_html_e( 'Suppliers Directory', 'vpdl-management' ); ?></span>
-						</a>
-					</li>
-					<li class="vpdl-nav-item <?php echo ( 'purchase-orders' === $current_view ) ? 'vpdl-active' : ''; ?>">
-						<a href="<?php echo esc_url( add_query_arg( 'view', 'purchase-orders', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'purchase_order', '', 19 ); ?>
-							<span><?php esc_html_e( 'Purchase Orders', 'vpdl-management' ); ?></span>
-						</a>
-					</li>
-					<li class="vpdl-nav-item <?php echo ( 'quotes' === $current_view ) ? 'vpdl-active' : ''; ?>">
-						<a href="<?php echo esc_url( add_query_arg( 'view', 'quotes', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'planning', '', 19 ); ?>
-							<span><?php esc_html_e( 'Quotations & Proposals', 'vpdl-management' ); ?></span>
-						</a>
-					</li>
-				</ul>
-
-				<div class="vpdl-nav-group-title" style="font-size: 11px; font-weight: 700; color: var(--vpdl-sidebar-text-muted); text-transform: uppercase; letter-spacing: 0.6px; margin: 18px 10px 6px;"><?php esc_html_e( 'Services Portfolio', 'vpdl-management' ); ?></div>
-				<ul class="vpdl-nav" style="list-style: none; margin: 0; padding: 0;">
-					<li class="vpdl-nav-item <?php echo ( 'pdm' === $current_view ) ? 'vpdl-active' : ''; ?>">
-						<a href="<?php echo esc_url( add_query_arg( 'view', 'pdm', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'planning', '', 19 ); ?>
-							<span><?php esc_html_e( 'Planning Design (PDM)', 'vpdl-management' ); ?></span>
-						</a>
-					</li>
-					<li class="vpdl-nav-item <?php echo ( 'sdm' === $current_view ) ? 'vpdl-active' : ''; ?>">
-						<a href="<?php echo esc_url( add_query_arg( 'view', 'sdm', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'structural', '', 19 ); ?>
-							<span><?php esc_html_e( 'Structural Design (SDM)', 'vpdl-management' ); ?></span>
-						</a>
-					</li>
-					<li class="vpdl-nav-item <?php echo ( 'pmc' === $current_view ) ? 'vpdl-active' : ''; ?>">
-						<a href="<?php echo esc_url( add_query_arg( 'view', 'pmc', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'consulting', '', 19 ); ?>
-							<span><?php esc_html_e( 'Project Mgmt (PMC)', 'vpdl-management' ); ?></span>
-						</a>
-					</li>
-					<li class="vpdl-nav-item <?php echo ( 'bsm' === $current_view ) ? 'vpdl-active' : ''; ?>">
-						<a href="<?php echo esc_url( add_query_arg( 'view', 'bsm', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'survey', '', 19 ); ?>
-							<span><?php esc_html_e( 'Building Survey (BSM)', 'vpdl-management' ); ?></span>
-						</a>
-					</li>
-					<li class="vpdl-nav-item <?php echo ( 'schemes' === $current_view ) ? 'vpdl-active' : ''; ?>">
-						<a href="<?php echo esc_url( add_query_arg( 'view', 'schemes', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'schemes', '', 19 ); ?>
-							<span><?php esc_html_e( 'Construction Schemes', 'vpdl-management' ); ?></span>
-						</a>
-					</li>
-				</ul>
-
-				<div class="vpdl-nav-group-title" style="font-size: 11px; font-weight: 700; color: var(--vpdl-sidebar-text-muted); text-transform: uppercase; letter-spacing: 0.6px; margin: 18px 10px 6px;"><?php esc_html_e( 'Finance & Reports', 'vpdl-management' ); ?></div>
-				<ul class="vpdl-nav" style="list-style: none; margin: 0; padding: 0;">
-					<li class="vpdl-nav-item <?php echo ( 'invoices' === $current_view ) ? 'vpdl-active' : ''; ?>">
-						<a href="<?php echo esc_url( add_query_arg( 'view', 'invoices', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'invoice', '', 19 ); ?>
-							<span><?php esc_html_e( 'Invoices & Billing', 'vpdl-management' ); ?></span>
-						</a>
-					</li>
-					<li class="vpdl-nav-item <?php echo ( 'receipts' === $current_view ) ? 'vpdl-active' : ''; ?>">
-						<a href="<?php echo esc_url( add_query_arg( 'view', 'receipts', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'receipt', '', 19 ); ?>
-							<span><?php esc_html_e( 'Paid Receipts', 'vpdl-management' ); ?></span>
-						</a>
-					</li>
-					<li class="vpdl-nav-item <?php echo ( 'consultant-reports' === $current_view ) ? 'vpdl-active' : ''; ?>">
-						<a href="<?php echo esc_url( add_query_arg( 'view', 'consultant-reports', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'reports', '', 19 ); ?>
-							<span><?php esc_html_e( 'Consultant Reports', 'vpdl-management' ); ?></span>
-						</a>
-					</li>
-					<?php if ( $is_admin ) : ?>
-						<li class="vpdl-nav-item <?php echo ( 'services' === $current_view ) ? 'vpdl-active' : ''; ?>">
-							<a href="<?php echo esc_url( add_query_arg( 'view', 'services', $base_url ) ); ?>">
-								<?php echo vpdl_get_svg( 'settings', '', 19 ); ?>
-								<span><?php esc_html_e( 'Service Rates & Fees', 'vpdl-management' ); ?></span>
-							</a>
-						</li>
-					<?php endif; ?>
-					<?php if ( $can_finance ) : ?>
-						<li class="vpdl-nav-item <?php echo ( 'accounts' === $current_view ) ? 'vpdl-active' : ''; ?>">
-							<a href="<?php echo esc_url( add_query_arg( 'view', 'accounts', $base_url ) ); ?>">
-								<?php echo vpdl_get_svg( 'accounts', '', 19 ); ?>
-								<span><?php esc_html_e( 'Accounts & VAT', 'vpdl-management' ); ?></span>
-							</a>
-						</li>
-					<?php endif; ?>
-					<?php if ( $is_admin ) : ?>
-						<li class="vpdl-nav-item <?php echo ( 'team' === $current_view ) ? 'vpdl-active' : ''; ?>">
-							<a href="<?php echo esc_url( add_query_arg( 'view', 'team', $base_url ) ); ?>">
-								<?php echo vpdl_get_svg( 'team', '', 19 ); ?>
-								<span><?php esc_html_e( 'Team & Agents', 'vpdl-management' ); ?></span>
-							</a>
-						</li>
-					<?php endif; ?>
-					<?php if ( $can_finance ) : ?>
-						<li class="vpdl-nav-item <?php echo ( 'reports' === $current_view ) ? 'vpdl-active' : ''; ?>">
-							<a href="<?php echo esc_url( add_query_arg( 'view', 'reports', $base_url ) ); ?>">
-								<?php echo vpdl_get_svg( 'reports', '', 19 ); ?>
-								<span><?php esc_html_e( 'Audit Reports', 'vpdl-management' ); ?></span>
-							</a>
-						</li>
-					<?php endif; ?>
-					<?php if ( $is_admin ) : ?>
-						<li class="vpdl-nav-item <?php echo ( 'settings' === $current_view ) ? 'vpdl-active' : ''; ?>">
-							<a href="<?php echo esc_url( add_query_arg( 'view', 'settings', $base_url ) ); ?>">
-								<?php echo vpdl_get_svg( 'settings', '', 19 ); ?>
-								<span><?php esc_html_e( 'Settings', 'vpdl-management' ); ?></span>
-							</a>
-						</li>
-					<?php endif; ?>
-				</ul>
-			</div>
-
-			<div style="flex-shrink: 0; border-top: 1px solid var(--vpdl-sidebar-border); padding-top: 14px;">
-				<div style="display: flex; align-items: center; justify-content: space-between; background: var(--vpdl-theme-btn-bg); border: 1px solid var(--vpdl-sidebar-border); border-radius: 8px; padding: 4px; margin-bottom: 12px;">
-					<button type="button" id="vpdlThemeLightBtn" class="vpdl-theme-btn" onclick="vpdlSetTheme('light')">
-						<?php echo vpdl_get_svg( 'sun', '', 15 ); ?>
-						<span><?php esc_html_e( 'Light', 'vpdl-management' ); ?></span>
-					</button>
-					<button type="button" id="vpdlThemeDarkBtn" class="vpdl-theme-btn" onclick="vpdlSetTheme('dark')">
-						<?php echo vpdl_get_svg( 'moon', '', 15 ); ?>
-						<span><?php esc_html_e( 'Dark', 'vpdl-management' ); ?></span>
-					</button>
-				</div>
-
-				<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px; border-radius: 8px; background: var(--vpdl-sidebar-user-card); border: 1px solid var(--vpdl-sidebar-border);">
-					<div style="display: flex; align-items: center; gap: 10px; overflow: hidden;">
-						<div style="width: 32px; height: 32px; border-radius: 6px; background: #0284c7; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; color: #fff;">
-							<?php echo esc_html( strtoupper( substr( wp_get_current_user()->display_name, 0, 1 ) ) ); ?>
-						</div>
-						<div style="overflow: hidden;">
-							<div style="font-size: 12.5px; font-weight: 700; color: var(--vpdl-sidebar-user-name); white-space: nowrap; text-overflow: ellipsis; overflow: hidden;">
-								<?php echo esc_html( wp_get_current_user()->display_name ); ?>
-							</div>
-							<div style="font-size: 10.5px; color: var(--vpdl-sidebar-text-muted);">
-								<?php echo $is_admin ? esc_html__( 'Executive Director', 'vpdl-management' ) : esc_html__( 'Staff Specialist', 'vpdl-management' ); ?>
-							</div>
-						</div>
-					</div>
-					<a href="<?php echo esc_url( wp_logout_url( admin_url( 'index.php' ) ) ); ?>" title="<?php esc_attr_e( 'Logout', 'vpdl-management' ); ?>" style="color: #ef4444; display: flex; align-items: center; justify-content: center; padding: 6px; border-radius: 6px; text-decoration: none;">
-						<?php echo vpdl_get_svg( 'logout', '', 16 ); ?>
-					</a>
-				</div>
-			</div>
-		</aside>
-
-		<main class="vpdl-canvas" style="flex: 1; min-width: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: var(--vpdl-canvas-bg); color: var(--vpdl-text-main); box-sizing: border-box; transition: background 0.15s ease;">
-			<header style="height: 64px; min-height: 64px; background: var(--vpdl-topbar-bg); border-bottom: 1px solid var(--vpdl-border-color); display: flex; align-items: center; justify-content: space-between; padding: 0 32px; box-sizing: border-box; z-index: 10; transition: background 0.15s ease, border-color 0.15s ease;">
-				<div style="display: flex; align-items: center; gap: 12px;">
-					<h1 style="margin: 0; font-size: 17px; font-weight: 700; color: var(--vpdl-text-main);"><?php echo esc_html( $b_name ); ?></h1>
-					<span style="display: inline-block; width: 4px; height: 4px; border-radius: 50%; background: var(--vpdl-text-muted);"></span>
-					<span style="font-size: 13px; color: var(--vpdl-text-muted); font-weight: 500;">
-						<?php echo esc_html( ucwords( str_replace( '-', ' ', $current_view ) ) ); ?>
-					</span>
-				</div>
-				<div style="display: flex; align-items: center; gap: 14px;">
-					<div style="font-size: 12.5px; font-weight: 600; color: var(--vpdl-text-muted); display: flex; align-items: center; gap: 6px;">
-						<span style="width: 7px; height: 7px; border-radius: 50%; background: #10b981;"></span>
-						<?php echo esc_html( current_time( 'D, M j, Y' ) ); ?>
-					</div>
-				</div>
-			</header>
-
-			<div style="flex: 1; overflow-y: auto; overflow-x: hidden; padding: 32px; box-sizing: border-box;">
-				<?php
-				if ( $show_global_flash ) :
-					$is_error = 'error' === $flash_map[ $msg_code ]['type'];
-					?>
-					<div style="<?php echo $is_error ? 'background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c;' : 'background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46;'; ?> padding: 12px 18px; border-radius: 8px; margin-bottom: 24px; font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 10px;">
-						<?php echo vpdl_get_svg( $is_error ? 'settings' : 'check', '', 16 ); ?>
-						<span><?php echo esc_html( $flash_map[ $msg_code ]['msg'] ); ?></span>
-					</div>
-				<?php endif; ?>
-
-				<?php
-				$subfolder_path = VPDL_PATH . 'views/' . $current_view . '/' . $current_view . '.php';
-				$flat_path      = VPDL_PATH . 'views/' . $current_view . '.php';
-
-				$view_path = '';
-				if ( file_exists( $subfolder_path ) ) {
-					$view_path = $subfolder_path;
-				} elseif ( file_exists( $flat_path ) ) {
-					$view_path = $flat_path;
-				}
-
-				if ( ! empty( $view_path ) ) {
-					include $view_path;
-				} else {
-					echo '<div class="vpdl-panel" style="padding: 48px 24px; text-align: center;">';
-					echo '<h3 style="margin-top:0; font-size:18px; font-weight:700;">' . esc_html( ucwords( str_replace( '-', ' ', $current_view ) ) ) . ' ' . esc_html__( 'Module', 'vpdl-management' ) . '</h3>';
-					echo '<p style="color: var(--vpdl-text-muted); font-size:13.5px;">' . esc_html__( 'Configured view partial not found:', 'vpdl-management' ) . ' <code>views/' . esc_html( $current_view ) . '.php</code></p>';
-					echo '</div>';
-				}
-				?>
-			</div>
-		</main>
-	</div>
-
-	<script>
-		function vpdlSetTheme(theme) {
-			var shell = document.getElementById('vpdlAppShell');
-			var btnLight = document.getElementById('vpdlThemeLightBtn');
-			var btnDark = document.getElementById('vpdlThemeDarkBtn');
-			if (!shell) return;
-
-			if (theme === 'dark') {
-				shell.setAttribute('data-theme', 'dark');
-				document.documentElement.setAttribute('data-theme', 'dark');
-				try { localStorage.setItem('vpdl_theme_pref', 'dark'); } catch(e){}
-				if (btnDark && btnLight) {
-					btnDark.classList.add('vpdl-theme-active');
-					btnLight.classList.remove('vpdl-theme-active');
-				}
-			} else {
-				shell.setAttribute('data-theme', 'light');
-				document.documentElement.setAttribute('data-theme', 'light');
-				try { localStorage.setItem('vpdl_theme_pref', 'light'); } catch(e){}
-				if (btnDark && btnLight) {
-					btnLight.classList.add('vpdl-theme-active');
-					btnDark.classList.remove('vpdl-theme-active');
-				}
-			}
-		}
-
-		(function() {
-			var saved = null;
-			try { saved = localStorage.getItem('vpdl_theme_pref'); } catch(e){}
-			var initialTheme = (saved === 'dark') ? 'dark' : 'light';
-			vpdlSetTheme(initialTheme);
-			document.addEventListener('DOMContentLoaded', function() {
-				vpdlSetTheme(initialTheme);
-			});
-		})();
-	</script>
-	<?php
-}
-
-/**
- * 12. Arithmetic Captcha Login Shield & Suspended Staff Guard
+ * 10. Arithmetic Captcha Login Shield & Suspended Staff Guard
  */
 add_action( 'login_form', 'vpdl_add_math_captcha' );
 function vpdl_add_math_captcha() {
@@ -2583,11 +1943,11 @@ function vpdl_block_suspended_staff( $user, $username, $password ) {
 }
 
 /**
- * 13. Custom Login Page Styling
+ * 11. Custom Login Page Styling & Branding
  */
 add_action( 'login_enqueue_scripts', 'vpdl_custom_login_style' );
 function vpdl_custom_login_style() {
-	$logo_url = (string) get_option( 'vpdl_logo_url', '' );
+	$logo_url = vpdl_get_company_logo_url();
 	?>
 	<style>
 		body.login {
@@ -2608,21 +1968,10 @@ function vpdl_custom_login_style() {
 			border: 1px solid rgba(255, 255, 255, 0.3) !important;
 		}
 		.login h1 a {
-			<?php if ( ! empty( $logo_url ) ) : ?>
-				background-image: url('<?php echo esc_url( $logo_url ); ?>') !important;
-				background-size: contain !important;
-				width: 100% !important;
-				height: 65px !important;
-			<?php else : ?>
-				background-image: none !important;
-				text-indent: 0 !important;
-				color: #0f172a !important;
-				font-size: 20px !important;
-				font-weight: 900 !important;
-				width: 100% !important;
-				height: auto !important;
-				text-align: center;
-			<?php endif; ?>
+			background-image: url('<?php echo esc_url( $logo_url ); ?>') !important;
+			background-size: contain !important;
+			width: 100% !important;
+			height: 65px !important;
 		}
 		.login input.input {
 			border-radius: 10px !important;
@@ -2648,9 +1997,6 @@ function vpdl_custom_login_style() {
 	<?php
 }
 
-/**
- * 14. Custom Login Branding & Redirection
- */
 add_action( 'login_footer', 'vpdl_custom_login_footer' );
 function vpdl_custom_login_footer() {
 	$b_name = get_option( 'vpdl_business_name', 'VOLUME PLANNING AND DEVELOPMENTS LIMITED' );
@@ -2670,7 +2016,7 @@ function vpdl_login_redirect_dashboard( $redirect_to, $requested_redirect_to, $u
 }
 
 /**
- * 15. Public Token View Route
+ * 12. Public Token View Route
  */
 add_action( 'template_redirect', 'vpdl_handle_public_token_view' );
 function vpdl_handle_public_token_view() {
@@ -2715,226 +2061,5 @@ function vpdl_handle_public_token_view() {
 	} elseif ( file_exists( $subfolder_template ) ) {
 		include $subfolder_template;
 		exit;
-	}
-}
-
-/**
- * 16. REST API Bridge: Share Pulse Data & Fetch Theme Data
- */
-add_action( 'rest_api_init', 'vpdl_pulse_register_rest_routes' );
-function vpdl_pulse_register_rest_routes() {
-	register_rest_route(
-		'pulse/v1',
-		'/pulse-data',
-		array(
-			'methods'             => WP_REST_Server::READABLE,
-			'callback'            => 'vpdl_pulse_get_data_callback',
-			'permission_callback' => 'vpdl_pulse_verify_api_key',
-			'args'                => array(
-				'resource' => array(
-					'type'              => 'string',
-					'default'           => 'all',
-					'sanitize_callback' => 'sanitize_key',
-				),
-				'limit'    => array(
-					'type'              => 'integer',
-					'default'           => 20,
-					'sanitize_callback' => 'absint',
-				),
-			),
-		)
-	);
-}
-
-/**
- * Verify shared API key for incoming requests from planning.vpdl.co.uk.
- *
- * @param WP_REST_Request $request REST request object.
- * @return bool|WP_Error
- */
-function vpdl_pulse_verify_api_key( $request ) {
-	$provided = $request->get_header( 'x-vpdl-api-key' );
-	if ( empty( $provided ) ) {
-		$provided = $request->get_param( 'api_key' );
-	}
-
-	$expected = defined( 'VPDL_SHARED_API_KEY' ) ? (string) VPDL_SHARED_API_KEY : '';
-	if ( empty( $expected ) || empty( $provided ) || ! hash_equals( $expected, (string) $provided ) ) {
-		return new WP_Error(
-			'pulse_api_forbidden',
-			__( 'Invalid or missing shared API key.', 'vpdl-management' ),
-			array( 'status' => 403 )
-		);
-	}
-
-	return true;
-}
-
-/**
- * Return Pulse CRM metrics and records for the Planning theme.
- *
- * @param WP_REST_Request $request REST request object.
- * @return WP_REST_Response
- */
-function vpdl_pulse_get_data_callback( $request ) {
-	global $wpdb;
-
-	$resource = sanitize_key( (string) $request->get_param( 'resource' ) );
-	$limit    = max( 1, min( 100, (int) $request->get_param( 'limit' ) ) );
-
-	$t_cust     = $wpdb->prefix . 'vpdl_customers';
-	$t_quotes   = $wpdb->prefix . 'vpdl_quotations';
-	$t_inv      = $wpdb->prefix . 'vpdl_invoices';
-	$t_receipts = $wpdb->prefix . 'vpdl_receipts';
-	$t_inq      = $wpdb->prefix . 'vpdl_inquiries';
-	$t_services = $wpdb->prefix . 'vpdl_services';
-
-	$payload = array(
-		'source_site' => home_url(),
-		'plugin'      => 'VPDL Project Management & CRM OS',
-		'version'     => defined( 'VPDL_VERSION' ) ? VPDL_VERSION : '1.1.0',
-		'currency'    => (string) get_option( 'vpdl_currency', '£' ),
-		'vat_rate'    => (float) get_option( 'vpdl_vat_rate', 20.00 ),
-		'fetched_at'  => current_time( 'c' ),
-	);
-
-	// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-	if ( in_array( $resource, array( 'all', 'counts' ), true ) && function_exists( 'vpdl_get_dashboard_counts' ) ) {
-		$payload['counts'] = vpdl_get_dashboard_counts();
-	}
-
-	if ( in_array( $resource, array( 'all', 'quotes' ), true ) ) {
-		$payload['quotations'] = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT q.id, q.quote_number, q.customer_id, c.name AS customer_name, q.total_sqm, q.subtotal, q.vat_amount, q.grand_total, q.status, q.created_at
-				 FROM {$t_quotes} q
-				 LEFT JOIN {$t_cust} c ON q.customer_id = c.id
-				 ORDER BY q.id DESC
-				 LIMIT %d",
-				$limit
-			)
-		);
-	}
-
-	if ( in_array( $resource, array( 'all', 'invoices' ), true ) ) {
-		$payload['invoices'] = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT i.id, i.invoice_number, i.quote_id, i.customer_id, c.name AS customer_name, i.subtotal, i.vat_amount, i.grand_total, i.payment_status, i.created_at
-				 FROM {$t_inv} i
-				 LEFT JOIN {$t_cust} c ON i.customer_id = c.id
-				 ORDER BY i.id DESC
-				 LIMIT %d",
-				$limit
-			)
-		);
-	}
-
-	if ( in_array( $resource, array( 'all', 'receipts' ), true ) ) {
-		$payload['receipts'] = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT r.id, r.receipt_number, r.invoice_id, r.customer_id, c.name AS customer_name, r.amount_paid, r.payment_method, r.payment_reference, r.paid_date
-				 FROM {$t_receipts} r
-				 LEFT JOIN {$t_cust} c ON r.customer_id = c.id
-				 ORDER BY r.id DESC
-				 LIMIT %d",
-				$limit
-			)
-		);
-	}
-
-	if ( in_array( $resource, array( 'all', 'inquiries' ), true ) ) {
-		$payload['inquiries'] = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT q.id, q.customer_id, c.name AS customer_name, c.postcode, q.service_category, q.status, q.next_followup_date, q.created_at
-				 FROM {$t_inq} q
-				 LEFT JOIN {$t_cust} c ON q.customer_id = c.id
-				 ORDER BY q.id DESC
-				 LIMIT %d",
-				$limit
-			)
-		);
-	}
-
-	if ( in_array( $resource, array( 'all', 'services' ), true ) ) {
-		$payload['services'] = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT id, category, code, description, fee
-				 FROM {$t_services}
-				 ORDER BY category ASC, id ASC
-				 LIMIT %d",
-				$limit
-			)
-		);
-	}
-	// phpcs:enable
-
-	return new WP_REST_Response( $payload, 200 );
-}
-
-if ( ! function_exists( 'vpdl_fetch_data_from_theme' ) ) {
-	/**
-	 * Fetch data from planning.vpdl.co.uk REST API (/wp-json/planning/v1/theme-data).
-	 *
-	 * @param string $post_type     Optional post type filter (e.g. 'page', 'post').
-	 * @param bool   $force_refresh Bypass transient cache if true.
-	 * @param int    $per_page      Items per page (default 100).
-	 * @return array|WP_Error
-	 */
-	function vpdl_fetch_data_from_theme( $post_type = '', $force_refresh = false, $per_page = 100 ) {
-		$theme_base_url = defined( 'VPDL_PLANNING_SITE_URL' )
-			? untrailingslashit( VPDL_PLANNING_SITE_URL )
-			: 'https://planning.vpdl.co.uk';
-
-		$api_key = defined( 'VPDL_SHARED_API_KEY' ) ? (string) VPDL_SHARED_API_KEY : '';
-		if ( empty( $api_key ) ) {
-			return new WP_Error( 'missing_api_key', __( 'VPDL_SHARED_API_KEY is not defined in wp-config.php.', 'vpdl-management' ) );
-		}
-
-		$query_args = array(
-			'per_page' => max( 1, min( 100, (int) $per_page ) ),
-			'page'     => 1,
-		);
-		if ( ! empty( $post_type ) ) {
-			$query_args['post_type'] = sanitize_key( $post_type );
-		}
-
-		$url       = add_query_arg( $query_args, $theme_base_url . '/wp-json/planning/v1/theme-data' );
-		$cache_key = 'vpdl_theme_items_' . md5( $url );
-
-		if ( ! $force_refresh ) {
-			$cached = get_transient( $cache_key );
-			if ( false !== $cached ) {
-				return $cached;
-			}
-		}
-
-		$response = wp_remote_get(
-			$url,
-			array(
-				'timeout' => 15,
-				'headers' => array(
-					'X-VPDL-API-Key' => $api_key,
-					'Accept'         => 'application/json',
-				),
-			)
-		);
-
-		if ( is_wp_error( $response ) ) {
-			return $response;
-		}
-
-		$code = wp_remote_retrieve_response_code( $response );
-		$body = json_decode( wp_remote_retrieve_body( $response ), true );
-
-		if ( $code < 200 || $code >= 300 || ! is_array( $body ) ) {
-			return new WP_Error(
-				'theme_api_error',
-				sprintf( __( 'Theme API returned status %d.', 'vpdl-management' ), (int) $code ),
-				array( 'status' => $code, 'body' => $body )
-			);
-		}
-
-		set_transient( $cache_key, $body, 60 );
-		return $body;
 	}
 }

@@ -4,7 +4,7 @@
  * File: views/pipeline/pipeline.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -29,22 +29,29 @@ $vat_number    = (string) get_option( 'vpdl_vat_number', '' );
 $b_address     = (string) get_option( 'vpdl_address', 'London, England' );
 $b_phone       = (string) get_option( 'vpdl_phone', '+44 3333 445 807' );
 $base_url      = admin_url( 'admin.php?page=vpdl&view=pipeline' );
-$is_admin      = current_user_can( 'manage_options' ) || current_user_can( 'vpdl_manage_settings' );
+$is_admin      = current_user_can( 'manage_options' );
 
 $raw_sub     = isset( $_GET['sub'] ) ? sanitize_key( wp_unslash( $_GET['sub'] ) ) : 'register';
 $valid_subs  = array( 'register', 'add', 'edit', 'case', 'delete' );
 $current_sub = in_array( $raw_sub, $valid_subs, true ) ? $raw_sub : 'register';
-$msg_code    = isset( $_GET['msg'] ) ? sanitize_key( wp_unslash( $_GET['msg'] ) ) : '';
+
+if ( 'delete' === $current_sub && ! $is_admin ) {
+	$current_sub = 'register';
+}
+
+$msg_code = isset( $_GET['msg'] ) ? sanitize_key( wp_unslash( $_GET['msg'] ) ) : '';
 
 $alerts = array(
 	'pipeline_added'   => array( 'msg' => __( 'New project enquiry logged into the operating pipeline.', 'vpdl-management' ), 'type' => 'success' ),
 	'pipeline_updated' => array( 'msg' => __( 'Pipeline project stage and notes updated successfully.', 'vpdl-management' ), 'type' => 'success' ),
 	'pipeline_deleted' => array( 'msg' => __( 'Pipeline inquiry record permanently removed.', 'vpdl-management' ), 'type' => 'success' ),
 	'err_missing_data' => array( 'msg' => __( 'Please select a valid client and service discipline.', 'vpdl-management' ), 'type' => 'error' ),
+	'err_forbidden'    => array( 'msg' => __( 'Security Error: Action not permitted.', 'vpdl-management' ), 'type' => 'error' ),
 );
 
 // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-$count_inq  = (int) $wpdb->get_var( "SELECT COUNT(id) FROM {$t_inq} WHERE status != 'Won'" );
+// Mutually exclusive stage counts to prevent double-counting in conversion metric.
+$count_inq  = (int) $wpdb->get_var( "SELECT COUNT(id) FROM {$t_inq} WHERE status NOT IN ('Won', 'In Progress')" );
 $count_quot = (int) $wpdb->get_var( "SELECT COUNT(id) FROM {$t_quotes} WHERE status NOT IN ('Converted', 'Invoiced')" );
 $count_prog = (int) $wpdb->get_var( "SELECT COUNT(id) FROM {$t_inq} WHERE status = 'In Progress'" );
 $count_due  = (int) $wpdb->get_var( "SELECT COUNT(id) FROM {$t_inv} WHERE payment_status = 'Unpaid'" );
