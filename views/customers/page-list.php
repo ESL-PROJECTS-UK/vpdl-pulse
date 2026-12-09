@@ -4,7 +4,7 @@
  * File: views/customers/page-list.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -21,13 +21,125 @@ $customers = $wpdb->get_results(
      LIMIT 200"
 );
 // phpcs:enable
+
+$rows = array();
+$seen_keys = array();
+
+if ( is_array( $customers ) ) {
+	foreach ( $customers as $cust ) {
+		$c_name     = ! empty( $cust->name ) ? (string) $cust->name : __( 'Unnamed Client', 'vpdl-management' );
+		$c_type     = ! empty( $cust->client_type ) ? (string) $cust->client_type : __( 'Homeowner', 'vpdl-management' );
+		$c_phone    = (string) ( $cust->phone ?? '' );
+		$c_email    = (string) ( $cust->email ?? '' );
+		$c_postcode = (string) ( $cust->postcode ?? '' );
+		$c_council  = (string) ( $cust->council_name ?? '' );
+		$inq_cnt    = (int) ( $cust->total_inquiries ?? 0 );
+		$billed_amt = (float) ( $cust->total_billed ?? 0.00 );
+
+		$dedup_key = strtolower( trim( $c_email ) !== '' ? $c_email : $c_name );
+		if ( '' !== $dedup_key ) {
+			$seen_keys[ $dedup_key ] = true;
+		}
+
+		$rows[] = array(
+			'source'        => 'pulse',
+			'id'            => (int) ( $cust->id ?? 0 ),
+			'name'          => $c_name,
+			'type'          => $c_type,
+			'phone'         => $c_phone,
+			'email'         => $c_email,
+			'postcode'      => $c_postcode,
+			'council'       => $c_council,
+			'inquiries_cnt' => $inq_cnt,
+			'billed_amt'    => $billed_amt,
+			'permalink'     => '',
+		);
+	}
+}
+
+// Pull client info from theme (/wp-json/planning/v1/theme-data) if helper exists.
+if ( function_exists( 'vpdl_fetch_data_from_theme' ) ) {
+	$theme_payload = vpdl_fetch_data_from_theme( '', false, 100 );
+	if ( ! is_wp_error( $theme_payload ) && is_array( $theme_payload ) ) {
+		$theme_candidates = array();
+
+		// 1) If theme returns explicit client/user records in 'clients' or 'users'
+		foreach ( array( 'clients', 'users', 'leads' ) as $bucket ) {
+			if ( ! empty( $theme_payload[ $bucket ] ) && is_array( $theme_payload[ $bucket ] ) ) {
+				foreach ( $theme_payload[ $bucket ] as $entry ) {
+					if ( is_array( $entry ) ) {
+						$theme_candidates[] = $entry;
+					}
+				}
+			}
+		}
+
+		// 2) Also check 'items' if any item has client meta or client-related post type
+		if ( ! empty( $theme_payload['items'] ) && is_array( $theme_payload['items'] ) ) {
+			foreach ( $theme_payload['items'] as $item ) {
+				if ( ! is_array( $item ) ) {
+					continue;
+				}
+				$meta      = isset( $item['meta'] ) && is_array( $item['meta'] ) ? $item['meta'] : array();
+				$item_type = isset( $item['type'] ) ? sanitize_key( (string) $item['type'] ) : '';
+
+				$is_client_record = in_array( $item_type, array( 'client', 'clients', 'lead', 'leads', 'customer', 'customers' ), true )
+					|| isset( $meta['client_name'] )
+					|| isset( $meta['client_email'] )
+					|| isset( $meta['customer_name'] );
+
+				if ( $is_client_record ) {
+					$theme_candidates[] = array(
+						'id'        => $item['id'] ?? 0,
+						'name'      => $meta['client_name'] ?? ( $meta['customer_name'] ?? ( $item['title'] ?? '' ) ),
+						'email'     => $meta['client_email'] ?? ( $meta['email'] ?? '' ),
+						'phone'     => $meta['client_phone'] ?? ( $meta['phone'] ?? '' ),
+						'postcode'  => $meta['postcode'] ?? '',
+						'council'   => $meta['council_name'] ?? ( $meta['council'] ?? '' ),
+						'type'      => $meta['client_type'] ?? __( 'Theme Client', 'vpdl-management' ),
+						'permalink' => $item['permalink'] ?? '',
+					);
+				}
+			}
+		}
+
+		foreach ( $theme_candidates as $tc ) {
+			$t_name = trim( (string) ( $tc['name'] ?? $tc['display_name'] ?? '' ) );
+			if ( '' === $t_name ) {
+				continue;
+			}
+			$t_email    = trim( (string) ( $tc['email'] ?? $tc['user_email'] ?? '' ) );
+			$dedup_key  = strtolower( '' !== $t_email ? $t_email : $t_name );
+			if ( '' !== $dedup_key && isset( $seen_keys[ $dedup_key ] ) ) {
+				continue;
+			}
+			if ( '' !== $dedup_key ) {
+				$seen_keys[ $dedup_key ] = true;
+			}
+
+			$rows[] = array(
+				'source'        => 'theme',
+				'id'            => (int) ( $tc['id'] ?? 0 ),
+				'name'          => $t_name,
+				'type'          => ! empty( $tc['type'] ) ? (string) $tc['type'] : __( 'Theme Client', 'vpdl-management' ),
+				'phone'         => (string) ( $tc['phone'] ?? '' ),
+				'email'         => $t_email,
+				'postcode'      => (string) ( $tc['postcode'] ?? '' ),
+				'council'       => (string) ( $tc['council'] ?? '' ),
+				'inquiries_cnt' => 0,
+				'billed_amt'    => 0.00,
+				'permalink'     => (string) ( $tc['permalink'] ?? '' ),
+			);
+		}
+	}
+}
 ?>
 
 <div class="vpdl-cust-card vpdl-cust-table-wrap">
 	<div class="vpdl-cust-search-row">
 		<input type="text" id="vpdlCustomerSearch" placeholder="<?php esc_attr_e( 'Search clients by name, phone, email, postcode, or council...', 'vpdl-management' ); ?>" class="vpdl-cust-search-input">
 		<span id="vpdlCustomerCountDisplay" class="vpdl-cust-count-display">
-			<?php printf( esc_html__( 'Showing %d clients', 'vpdl-management' ), absint( is_array( $customers ) ? count( $customers ) : 0 ) ); ?>
+			<?php printf( esc_html__( 'Showing %d clients', 'vpdl-management' ), absint( count( $rows ) ) ); ?>
 		</span>
 	</div>
 
@@ -43,31 +155,36 @@ $customers = $wpdb->get_results(
 				</tr>
 			</thead>
 			<tbody>
-				<?php if ( empty( $customers ) ) : ?>
+				<?php if ( empty( $rows ) ) : ?>
 					<tr>
 						<td colspan="5" class="vpdl-cust-empty-state">
 							<?php esc_html_e( 'No clients or leads registered yet. Click "Register New Client" to add your first record.', 'vpdl-management' ); ?>
 						</td>
 					</tr>
 				<?php else : ?>
-					<?php
-					foreach ( $customers as $cust ) :
-						$c_name     = ! empty( $cust->name ) ? (string) $cust->name : __( 'Unnamed Client', 'vpdl-management' );
-						$c_type     = ! empty( $cust->client_type ) ? (string) $cust->client_type : __( 'Homeowner', 'vpdl-management' );
-						$c_phone    = (string) ( $cust->phone ?? '' );
-						$c_email    = (string) ( $cust->email ?? '' );
-						$c_postcode = (string) ( $cust->postcode ?? '' );
-						$c_council  = (string) ( $cust->council_name ?? '' );
-						$inq_cnt    = (int) ( $cust->total_inquiries ?? 0 );
-						$billed_amt = (float) ( $cust->total_billed ?? 0.00 );
+					<?php foreach ( $rows as $row ) : ?>
+						<?php
+						$is_theme_row = ( 'theme' === $row['source'] );
+						$c_name       = $row['name'];
+						$c_type       = $row['type'];
+						$c_phone      = $row['phone'];
+						$c_email      = $row['email'];
+						$c_postcode   = $row['postcode'];
+						$c_council    = $row['council'];
+						$inq_cnt      = (int) $row['inquiries_cnt'];
+						$billed_amt   = (float) $row['billed_amt'];
+						$cust_id      = (int) $row['id'];
 						?>
 						<tr class="vpdl-cust-row">
 							<td>
 								<strong class="vpdl-cust-name-title"><?php echo esc_html( $c_name ); ?></strong>
 								<span class="vpdl-cust-pill vpdl-pill-type"><?php echo esc_html( $c_type ); ?></span>
+								<?php if ( $is_theme_row ) : ?>
+									<span class="vpdl-cust-pill" style="opacity:0.8;"><?php esc_html_e( 'From Theme', 'vpdl-management' ); ?></span>
+								<?php endif; ?>
 							</td>
 							<td>
-								<div class="vpdl-cust-phone-val"><?php echo esc_html( $c_phone ); ?></div>
+								<div class="vpdl-cust-phone-val"><?php echo '' !== $c_phone ? esc_html( $c_phone ) : '—'; ?></div>
 								<?php if ( ! empty( $c_email ) ) : ?>
 									<span class="vpdl-cust-email-sub"><?php echo esc_html( $c_email ); ?></span>
 								<?php endif; ?>
@@ -83,29 +200,44 @@ $customers = $wpdb->get_results(
 								<?php endif; ?>
 							</td>
 							<td>
-								<div class="vpdl-cust-stat-line">
-									<?php printf( esc_html__( 'Inquiries: %d', 'vpdl-management' ), absint( $inq_cnt ) ); ?>
-								</div>
-								<div class="vpdl-cust-billed-val">
-									<?php echo esc_html( $currency . ' ' . number_format( $billed_amt, 2 ) ); ?>
-								</div>
+								<?php if ( $is_theme_row ) : ?>
+									<span class="vpdl-cust-muted-dash"><?php esc_html_e( 'Synced from Theme', 'vpdl-management' ); ?></span>
+								<?php else : ?>
+									<div class="vpdl-cust-stat-line">
+										<?php printf( esc_html__( 'Inquiries: %d', 'vpdl-management' ), absint( $inq_cnt ) ); ?>
+									</div>
+									<div class="vpdl-cust-billed-val">
+										<?php echo esc_html( $currency . ' ' . number_format( $billed_amt, 2 ) ); ?>
+									</div>
+								<?php endif; ?>
 							</td>
 							<td class="vpdl-cust-actions-cell">
-								<a href="<?php echo esc_url( add_query_arg( array( 'sub' => 'view', 'customer_id' => $cust->id ), $base_url ) ); ?>" class="vpdl-cust-action-btn vpdl-btn-view">
-									<?php echo vpdl_get_svg( 'eye', '', 13 ); ?>
-									<span><?php esc_html_e( 'View', 'vpdl-management' ); ?></span>
-								</a>
-
-								<a href="<?php echo esc_url( add_query_arg( array( 'sub' => 'edit', 'customer_id' => $cust->id ), $base_url ) ); ?>" class="vpdl-cust-action-btn vpdl-btn-edit">
-									<?php echo vpdl_get_svg( 'edit', '', 13 ); ?>
-									<span><?php esc_html_e( 'Edit', 'vpdl-management' ); ?></span>
-								</a>
-
-								<?php if ( $is_admin ) : ?>
-									<a href="<?php echo esc_url( add_query_arg( array( 'sub' => 'delete', 'customer_id' => $cust->id ), $base_url ) ); ?>" class="vpdl-cust-action-btn vpdl-btn-delete">
-										<?php echo vpdl_get_svg( 'trash', '', 13 ); ?>
-										<span><?php esc_html_e( 'Delete', 'vpdl-management' ); ?></span>
+								<?php if ( $is_theme_row ) : ?>
+									<?php if ( ! empty( $row['permalink'] ) ) : ?>
+										<a href="<?php echo esc_url( $row['permalink'] ); ?>" target="_blank" rel="noopener noreferrer" class="vpdl-cust-action-btn vpdl-btn-view">
+											<?php echo vpdl_get_svg( 'eye', '', 13 ); ?>
+											<span><?php esc_html_e( 'View', 'vpdl-management' ); ?></span>
+										</a>
+									<?php else : ?>
+										<span class="vpdl-cust-muted-dash">—</span>
+									<?php endif; ?>
+								<?php else : ?>
+									<a href="<?php echo esc_url( add_query_arg( array( 'sub' => 'view', 'customer_id' => $cust_id ), $base_url ) ); ?>" class="vpdl-cust-action-btn vpdl-btn-view">
+										<?php echo vpdl_get_svg( 'eye', '', 13 ); ?>
+										<span><?php esc_html_e( 'View', 'vpdl-management' ); ?></span>
 									</a>
+
+									<a href="<?php echo esc_url( add_query_arg( array( 'sub' => 'edit', 'customer_id' => $cust_id ), $base_url ) ); ?>" class="vpdl-cust-action-btn vpdl-btn-edit">
+										<?php echo vpdl_get_svg( 'edit', '', 13 ); ?>
+										<span><?php esc_html_e( 'Edit', 'vpdl-management' ); ?></span>
+									</a>
+
+									<?php if ( $is_admin ) : ?>
+										<a href="<?php echo esc_url( add_query_arg( array( 'sub' => 'delete', 'customer_id' => $cust_id ), $base_url ) ); ?>" class="vpdl-cust-action-btn vpdl-btn-delete">
+											<?php echo vpdl_get_svg( 'trash', '', 13 ); ?>
+											<span><?php esc_html_e( 'Delete', 'vpdl-management' ); ?></span>
+										</a>
+									<?php endif; ?>
 								<?php endif; ?>
 							</td>
 						</tr>
