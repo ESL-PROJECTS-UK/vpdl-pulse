@@ -4,17 +4,45 @@
  * File: views/suppliers/page-add.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.3.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
+
+if ( ! current_user_can( 'vpdl_manage_suppliers' ) && ! current_user_can( 'manage_options' ) ) {
+	wp_die( esc_html__( 'Forbidden: Insufficient privileges.', 'vpdl-management' ), 403 );
+}
+
+$base_url = isset( $base_url ) ? (string) $base_url : admin_url( 'admin.php?page=vpdl&view=suppliers' );
 ?>
 
-<div class="vpdl-supp-card vpdl-supp-form-card">
+<style>
+	.vpdl-supp-add-root {
+		border-top: 4px solid #D71920 !important;
+	}
+	.vpdl-supp-add-root .vpdl-supp-req {
+		color: #D71920 !important;
+	}
+	.vpdl-supp-add-root .vpdl-supp-btn-primary {
+		background: #D71920 !important;
+		border-color: #D71920 !important;
+		color: #ffffff !important;
+		cursor: pointer;
+	}
+	.vpdl-supp-add-root .vpdl-supp-btn-primary:hover {
+		background: #B01218 !important;
+		border-color: #B01218 !important;
+	}
+</style>
+
+<div class="vpdl-supp-card vpdl-supp-form-card vpdl-supp-add-root" id="vpdlSupplierAddCard">
 	<div class="vpdl-supp-form-header">
 		<div>
+			<div style="font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; color: #5C4D8C; margin-bottom: 4px;">
+				<?php esc_html_e( 'VENDOR ONBOARDING', 'vpdl-management' ); ?>
+			</div>
 			<h3 class="vpdl-supp-form-title">
 				<?php echo vpdl_get_svg( 'plus', '', 18 ); ?>
 				<span><?php esc_html_e( 'Register New Supplier / Vendor', 'vpdl-management' ); ?></span>
@@ -23,13 +51,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 				<?php esc_html_e( 'Add vendor profile, contact details, trade category, VAT registration, and yard/office address.', 'vpdl-management' ); ?>
 			</p>
 		</div>
-		<a href="<?php echo esc_url( add_query_arg( 'sub', 'list', $base_url ) ); ?>" class="vpdl-supp-btn-discard">
+		<a href="<?php echo esc_url( add_query_arg( 'sub', 'list', $base_url ) ); ?>" class="vpdl-supp-btn-discard" style="text-decoration: none;">
 			<?php echo vpdl_get_svg( 'arrow_left', '', 14 ); ?>
 			<span><?php esc_html_e( 'Back to Directory', 'vpdl-management' ); ?></span>
 		</a>
 	</div>
 
-	<form method="POST" action="<?php echo esc_url( admin_url( 'admin.php?page=vpdl' ) ); ?>">
+	<form method="POST" action="<?php echo esc_url( admin_url( 'admin.php?page=vpdl' ) ); ?>" id="vpdlSupplierAddForm">
 		<?php wp_nonce_field( 'vpdl_secure_action', 'vpdl_action_nonce' ); ?>
 		<input type="hidden" name="vpdl_action" value="save_supplier">
 
@@ -79,7 +107,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 				<?php echo vpdl_get_svg( 'check', '', 16 ); ?>
 				<span><?php esc_html_e( 'Save & Register Supplier', 'vpdl-management' ); ?></span>
 			</button>
-			<a href="<?php echo esc_url( add_query_arg( 'sub', 'list', $base_url ) ); ?>" class="vpdl-supp-btn-discard">
+			<a href="<?php echo esc_url( add_query_arg( 'sub', 'list', $base_url ) ); ?>" class="vpdl-supp-btn-discard" style="text-decoration: none;">
 				<?php esc_html_e( 'Discard', 'vpdl-management' ); ?>
 			</a>
 		</div>

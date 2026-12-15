@@ -4,37 +4,74 @@
  * File: views/pipeline/page-register.php
  *
  * @package VPDLManagement
- * @version 1.1.0
+ * @version 1.3.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+global $wpdb;
+
+$t_cust   = $wpdb->prefix . 'vpdl_customers';
+$t_quotes = $wpdb->prefix . 'vpdl_quotations';
+$t_inv    = $wpdb->prefix . 'vpdl_invoices';
+$t_inq    = $wpdb->prefix . 'vpdl_inquiries';
+
+$currency   = isset( $currency ) ? (string) $currency : (string) get_option( 'vpdl_currency', '£' );
+$base_url   = isset( $base_url ) ? (string) $base_url : admin_url( 'admin.php?page=vpdl&view=pipeline' );
+$is_admin   = current_user_can( 'manage_options' );
+$can_manage = $is_admin || current_user_can( 'vpdl_manage_customers' );
+$can_quote  = $is_admin || current_user_can( 'vpdl_create_quotes' );
+
+$count_inq  = isset( $count_inq ) ? (int) $count_inq : 0;
+$count_quot = isset( $count_quot ) ? (int) $count_quot : 0;
+$count_prog = isset( $count_prog ) ? (int) $count_prog : 0;
+$count_due  = isset( $count_due ) ? (int) $count_due : 0;
+$count_paid = isset( $count_paid ) ? (int) $count_paid : 0;
+$conv_rate  = isset( $conv_rate ) ? $conv_rate : 0;
+
 // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 $active_projects = $wpdb->get_results(
 	"SELECT c.id AS customer_id, c.name, c.phone, c.email, c.postcode, c.site_address, c.council_name, c.client_type,
-            q.quote_number, q.grand_total AS quote_total, q.status AS quote_status, q.total_sqm,
-            i.invoice_number, i.grand_total AS invoice_total, i.payment_status,
-            inq.id AS inquiry_id, inq.service_category, inq.status AS inq_status, inq.notes AS inquiry_notes
-     FROM {$t_cust} c
-     LEFT JOIN {$t_quotes} q ON q.id = (
-         SELECT MAX(q2.id) FROM {$t_quotes} q2 WHERE q2.customer_id = c.id
-     )
-     LEFT JOIN {$t_inv} i ON i.id = (
-         SELECT MAX(i2.id) FROM {$t_inv} i2 WHERE i2.customer_id = c.id AND i2.payment_status != 'Cancelled'
-     )
-     LEFT JOIN {$t_inq} inq ON inq.id = (
-         SELECT MAX(inq2.id) FROM {$t_inq} inq2 WHERE inq2.customer_id = c.id
-     )
-     ORDER BY c.id DESC
-     LIMIT 100"
+			q.quote_number, q.grand_total AS quote_total, q.status AS quote_status, q.total_sqm,
+			i.invoice_number, i.grand_total AS invoice_total, i.payment_status,
+			inq.id AS inquiry_id, inq.service_category, inq.status AS inq_status, inq.notes AS inquiry_notes
+	 FROM {$t_cust} c
+	 LEFT JOIN (
+		 SELECT q1.* FROM {$t_quotes} q1
+		 INNER JOIN ( SELECT customer_id, MAX(id) AS max_id FROM {$t_quotes} GROUP BY customer_id ) qm
+		 ON q1.id = qm.max_id
+	 ) q ON q.customer_id = c.id
+	 LEFT JOIN (
+		 SELECT i1.* FROM {$t_inv} i1
+		 INNER JOIN ( SELECT customer_id, MAX(id) AS max_id FROM {$t_inv} WHERE payment_status != 'Cancelled' GROUP BY customer_id ) im
+		 ON i1.id = im.max_id
+	 ) i ON i.customer_id = c.id
+	 LEFT JOIN (
+		 SELECT inq1.* FROM {$t_inq} inq1
+		 INNER JOIN ( SELECT customer_id, MAX(id) AS max_id FROM {$t_inq} GROUP BY customer_id ) inqm
+		 ON inq1.id = inqm.max_id
+	 ) inq ON inq.customer_id = c.id
+	 ORDER BY c.id DESC
+	 LIMIT 100"
 );
 // phpcs:enable
 ?>
 
+<style>
+	.vpdl-stage-grid .vpdl-card-stage-1 { border-top: 3px solid #5482B9; }
+	.vpdl-stage-grid .vpdl-card-stage-2 { border-top: 3px solid #5C4D8C; }
+	.vpdl-stage-grid .vpdl-card-stage-3 { border-top: 3px solid #0B0B0D; }
+	.vpdl-stage-grid .vpdl-card-stage-4 { border-top: 3px solid #D71920; }
+	.vpdl-stage-grid .vpdl-card-stage-5 { border-top: 3px solid #5482B9; }
+	.vpdl-stage-grid .vpdl-count-due { color: #D71920 !important; }
+	.vpdl-stage-grid .vpdl-count-paid { color: #5482B9 !important; }
+	.vpdl-stage-stream-bar .vpdl-stream-active { color: #D71920 !important; }
+</style>
+
 <!-- 5 Core Interactive Stage Filter Cards -->
-<div class="vpdl-stage-grid vpdl-no-print">
+<div class="vpdl-stage-grid vpdl-no-print" id="vpdlPipelineStageGrid">
 	<div class="vpdl-pipe-panel vpdl-stage-card vpdl-card-stage-1" data-action="select-stage" data-stage="stage-1">
 		<div class="vpdl-stage-card-header">
 			<span class="vpdl-stage-tag vpdl-tag-1"><?php esc_html_e( 'Stage 01: Enquiry', 'vpdl-management' ); ?></span>
@@ -94,7 +131,7 @@ $active_projects = $wpdb->get_results(
 	</div>
 	<div class="vpdl-stream-stats">
 		<div><?php esc_html_e( 'Filtered Records:', 'vpdl-management' ); ?> <strong id="vpdlFilteredCount" style="font-family: monospace;"><?php echo esc_html( (string) count( $active_projects ) ); ?></strong></div>
-		<div><?php esc_html_e( 'Stream Conversion:', 'vpdl-management' ); ?> <strong style="font-family: monospace; color: #10b981;"><?php echo esc_html( (string) $conv_rate ); ?>%</strong></div>
+		<div><?php esc_html_e( 'Stream Conversion:', 'vpdl-management' ); ?> <strong style="font-family: monospace; color: #5482B9;"><?php echo esc_html( (string) $conv_rate ); ?>%</strong></div>
 		<button type="button" data-action="reset-filter" class="vpdl-btn-link"><?php esc_html_e( 'Reset Filters', 'vpdl-management' ); ?></button>
 	</div>
 </div>
@@ -243,13 +280,15 @@ $active_projects = $wpdb->get_results(
 									<span><?php esc_html_e( 'Case File', 'vpdl-management' ); ?></span>
 								</a>
 
-								<a href="<?php echo esc_url( $edit_url ); ?>" class="vpdl-btn-action" style="text-decoration: none;">
-									<?php echo vpdl_get_svg( 'edit', '', 13 ); ?>
-									<span><?php esc_html_e( 'Edit', 'vpdl-management' ); ?></span>
-								</a>
+								<?php if ( $can_manage ) : ?>
+									<a href="<?php echo esc_url( $edit_url ); ?>" class="vpdl-btn-action" style="text-decoration: none;">
+										<?php echo vpdl_get_svg( 'edit', '', 13 ); ?>
+										<span><?php esc_html_e( 'Edit', 'vpdl-management' ); ?></span>
+									</a>
+								<?php endif; ?>
 
 								<?php if ( $is_admin && ! empty( $p->inquiry_id ) ) : ?>
-									<a href="<?php echo esc_url( $del_url ); ?>" class="vpdl-btn-action" style="text-decoration: none; color: #ef4444; border-color: rgba(239, 68, 68, 0.25);">
+									<a href="<?php echo esc_url( $del_url ); ?>" class="vpdl-btn-action" style="text-decoration: none; color: #D71920; border-color: rgba(215, 25, 32, 0.25);">
 										<?php echo vpdl_get_svg( 'trash', '', 13 ); ?>
 									</a>
 								<?php endif; ?>
@@ -260,7 +299,7 @@ $active_projects = $wpdb->get_results(
 									</a>
 								<?php endif; ?>
 
-								<?php if ( empty( $p->quote_number ) ) : ?>
+								<?php if ( empty( $p->quote_number ) && $can_quote ) : ?>
 									<a href="<?php echo esc_url( admin_url( 'admin.php?page=vpdl&view=schemes&tab=builder&customer_id=' . absint( $p->customer_id ) ) ); ?>" class="vpdl-btn-action vpdl-btn-quote">
 										<span><?php esc_html_e( 'Quote', 'vpdl-management' ); ?></span>
 										<?php echo vpdl_get_svg( 'arrow_right', '', 12 ); ?>

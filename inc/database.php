@@ -4,7 +4,7 @@
  * File: inc/database.php
  *
  * @package VPDLManagement
- * @version 1.1.0
+ * @version 1.3.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -12,9 +12,67 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
+ * Syncs official VPDL company, bank, and budget VAT default options.
+ *
+ * @return void
+ */
+function vpdl_sync_official_defaults() {
+	$official_values = array(
+		'vpdl_business_name'     => 'VOLUME PLANNING AND DEVELOPMENTS LIMITED',
+		'vpdl_company_tag'       => 'VPDL Offers Project Management, Civil and Structural Engineering, Planning and Survey Services',
+		'vpdl_currency'          => '£',
+		'vpdl_phone'             => '+447806990035',
+		'vpdl_email'             => 'vpdl.uk@gmail.com',
+		'vpdl_address'           => 'VPDL - Welsh ICE Ty Merlin, Caerphilly Business Park, Van Rd, Caerphilly CF83 3GS',
+		'vpdl_reg_no'            => '08456916',
+		'vpdl_bank_name'         => 'National Westminster Bank Plc',
+		'vpdl_bank_account_name' => 'VOLUME PLANNING AND DEVELOPMENTS LIMITED',
+		'vpdl_bank_account_no'   => '10214623',
+		'vpdl_bank_sort_code'    => '60-20-12',
+		'vpdl_payment_link'      => 'https://paymentrequest.natwestpayit.com/reusable-links/ba12c937-8e11-4b63-824c-52943fb0fd0e',
+		'vpdl_vat_budget_note'   => 'No separate VAT is charged to the client; VAT allowance is added strictly so the client can budget the total price.',
+	);
+
+	$legacy_addresses = array(
+		'',
+		'London, England',
+		'ESL Office 256B, 182-184 High Street North, London, England, E6 2JA',
+	);
+	$legacy_phones    = array( '', '+44 3333 445 807' );
+	$legacy_banks     = array( '', 'Barclays Bank UK PLC' );
+	$legacy_accs      = array( '', '83749201' );
+	$legacy_sorts     = array( '', '20-04-15' );
+	$legacy_tags      = array( '', 'Civil, Structural & Architectural Engineering Consultancy' );
+
+	foreach ( $official_values as $key => $val ) {
+		$current = get_option( $key, null );
+		if ( null === $current || false === $current ) {
+			$autoload = ( 'vpdl_vat_budget_note' === $key ) ? 'no' : 'yes';
+			add_option( $key, $val, '', $autoload );
+			continue;
+		}
+
+		if ( 'vpdl_address' === $key && in_array( (string) $current, $legacy_addresses, true ) ) {
+			update_option( $key, $val );
+		} elseif ( 'vpdl_phone' === $key && in_array( (string) $current, $legacy_phones, true ) ) {
+			update_option( $key, $val );
+		} elseif ( 'vpdl_bank_name' === $key && in_array( (string) $current, $legacy_banks, true ) ) {
+			update_option( $key, $val );
+		} elseif ( 'vpdl_bank_account_no' === $key && in_array( (string) $current, $legacy_accs, true ) ) {
+			update_option( $key, $val );
+		} elseif ( 'vpdl_bank_sort_code' === $key && in_array( (string) $current, $legacy_sorts, true ) ) {
+			update_option( $key, $val );
+		} elseif ( 'vpdl_company_tag' === $key && in_array( (string) $current, $legacy_tags, true ) ) {
+			update_option( $key, $val );
+		}
+	}
+}
+
+/**
  * Handles network-wide or single-site activation.
  *
  * @param bool $network_wide Whether the plugin is being activated network-wide.
+ * @return void
  */
 function vpdl_network_activate( $network_wide ) {
 	if ( is_multisite() && $network_wide ) {
@@ -42,6 +100,7 @@ function vpdl_network_activate( $network_wide ) {
  *
  * @param WP_Site $new_site New site object.
  * @param array   $args     Arguments.
+ * @return void
  */
 function vpdl_on_initialize_site( $new_site, $args ) {
 	if ( ! function_exists( 'is_plugin_active_for_network' ) ) {
@@ -60,9 +119,11 @@ function vpdl_on_initialize_site( $new_site, $args ) {
 
 /**
  * Runs database provisioning/migrations when plugin version changes.
+ *
+ * @return void
  */
 function vpdl_maybe_upgrade_db() {
-	$installed_version = get_option( 'vpdl_version', '' );
+	$installed_version = (string) get_option( 'vpdl_version', '' );
 	if ( defined( 'VPDL_VERSION' ) && $installed_version !== VPDL_VERSION ) {
 		vpdl_install_single();
 		if ( function_exists( 'vpdl_setup_roles_and_caps' ) ) {
@@ -71,10 +132,12 @@ function vpdl_maybe_upgrade_db() {
 		update_option( 'vpdl_version', VPDL_VERSION );
 	}
 }
-add_action( 'plugins_loaded', 'vpdl_maybe_upgrade_db', 5 );
+add_action( 'init', 'vpdl_maybe_upgrade_db', 5 );
 
 /**
  * Provisions schema tables and default plugin settings.
+ *
+ * @return void
  */
 function vpdl_install_single() {
 	global $wpdb;
@@ -103,7 +166,7 @@ function vpdl_install_single() {
 		council_name varchar(100) DEFAULT '' NOT NULL,
 		client_type varchar(50) DEFAULT 'Homeowner' NOT NULL,
 		lead_source varchar(50) DEFAULT 'Direct' NOT NULL,
-		assigned_to bigint(20) DEFAULT NULL,
+		assigned_to bigint(20) unsigned DEFAULT NULL,
 		created_at datetime DEFAULT CURRENT_TIMESTAMP NOT NULL,
 		PRIMARY KEY  (id),
 		KEY idx_phone (phone),
@@ -128,7 +191,7 @@ function vpdl_install_single() {
 		id mediumint(9) NOT NULL AUTO_INCREMENT,
 		customer_id mediumint(9) NOT NULL,
 		service_category varchar(150) NOT NULL,
-		assigned_consultant bigint(20) DEFAULT NULL,
+		assigned_consultant bigint(20) unsigned DEFAULT NULL,
 		consultant_fee decimal(10,2) DEFAULT 0.00 NOT NULL,
 		notes text DEFAULT NULL,
 		status varchar(50) DEFAULT 'New' NOT NULL,
@@ -242,46 +305,63 @@ function vpdl_install_single() {
 	dbDelta( $sql );
 	vpdl_seed_services_single();
 
-	$current_ver = defined( 'VPDL_VERSION' ) ? VPDL_VERSION : '1.0.0';
+	$current_ver = defined( 'VPDL_VERSION' ) ? VPDL_VERSION : '1.3.2';
 
 	$defaults = array(
 		'vpdl_business_name'     => 'VOLUME PLANNING AND DEVELOPMENTS LIMITED',
-		'vpdl_company_tag'       => 'Offers Project Management, Civil and Structural Engineering, Planning and Survey Services',
+		'vpdl_company_tag'       => 'VPDL Offers Project Management, Civil and Structural Engineering, Planning and Survey Services',
 		'vpdl_currency'          => '£',
 		'vpdl_vat_rate'          => '20.00',
-		'vpdl_vat_number'        => 'GB 123 4567 89',
+		'vpdl_vat_number'        => '',
 		'vpdl_quote_validity'    => 30,
-		'vpdl_phone'             => '+44 3333 445 807',
+		'vpdl_phone'             => '+447806990035',
 		'vpdl_email'             => 'vpdl.uk@gmail.com',
-		'vpdl_address'           => 'ESL Office 256B, 182-184 High Street North, London, England, E6 2JA',
+		'vpdl_address'           => 'VPDL - Welsh ICE Ty Merlin, Caerphilly Business Park, Van Rd, Caerphilly CF83 3GS',
 		'vpdl_reg_no'            => '08456916',
 		'vpdl_pi_insurance'      => 'Hiscox Insurance UK (Policy: PI-89210-UK)',
 		'vpdl_logo_url'          => '',
-		'vpdl_quote_terms'       => 'All professional fees are strictly excluding VAT unless stated otherwise. Quotation remains valid for 30 days from date of issuance. Payment milestones: 50% upon booking/site visit initiation, 50% upon drawing submission.',
-		'vpdl_bank_name'         => 'Barclays Bank UK PLC',
+		'vpdl_bank_name'         => 'National Westminster Bank Plc',
 		'vpdl_bank_account_name' => 'VOLUME PLANNING AND DEVELOPMENTS LIMITED',
-		'vpdl_bank_account_no'   => '83749201',
-		'vpdl_bank_sort_code'    => '20-04-15',
+		'vpdl_bank_account_no'   => '10214623',
+		'vpdl_bank_sort_code'    => '60-20-12',
 		'vpdl_bank_iban'         => '',
 		'vpdl_bank_swift'        => '',
+		'vpdl_payment_link'      => 'https://paymentrequest.natwestpayit.com/reusable-links/ba12c937-8e11-4b63-824c-52943fb0fd0e',
 		'vpdl_scheme1_rate'      => 2250.00,
-		'vpdl_scheme1_desc'      => 'Basic construction skeleton, shell conversion, internal plasterboard ready for decorative trades.',
 		'vpdl_scheme2_rate'      => 2500.00,
-		'vpdl_scheme2_desc'      => 'Fully plastered and serviced shell that meets all planning, building regulations, and mortgage specs.',
 		'vpdl_scheme3_rate'      => 3500.00,
-		'vpdl_scheme3_desc'      => 'Turnkey full-finish solution including 1st/2nd fix electrics, gas heating, bathrooms, and high-spec flooring.',
+		'vpdl_theme_origin_url'  => '',
 		'vpdl_version'           => $current_ver,
 	);
 
 	foreach ( $defaults as $key => $val ) {
 		if ( false === get_option( $key ) ) {
-			add_option( $key, $val );
+			add_option( $key, $val, '', 'yes' );
 		}
 	}
+
+	$no_autoload_defaults = array(
+		'vpdl_vat_budget_note' => 'No separate VAT is charged to the client; VAT allowance is added strictly so the client can budget the total price.',
+		'vpdl_quote_terms'     => "No separate VAT is charged to the client; VAT allowance is added strictly so the client can budget the total price.\n1. Unless noted otherwise in the Agreement payment of interim invoices, if any, and of the final invoice is due on the date of invoice.\n2. The Client agrees to issue any notice to withhold payment no later than date of invoice plus 14 days.\n3. Interest, at the rate of 15% over the base rate of Lloyds TSB Bank plc shall be added to all amounts remaining unpaid after the final date for payment.\n4. Unless payment is not received in full as per contract further action may will be instigated, the solicitors will be instructed for debts recovery.\n5. A reminder letter carries a charge of £70",
+		'vpdl_scheme1_desc'    => 'Basic construction skeleton, shell conversion, internal plasterboard ready for decorative trades.',
+		'vpdl_scheme2_desc'    => 'Fully plastered and serviced shell that meets all planning, building regulations, and mortgage specs.',
+		'vpdl_scheme3_desc'    => 'Turnkey full-finish solution including 1st/2nd fix electrics, gas heating, bathrooms, and high-spec flooring.',
+		'vpdl_api_secret_key'  => wp_generate_password( 40, false, false ),
+	);
+
+	foreach ( $no_autoload_defaults as $key => $val ) {
+		if ( false === get_option( $key ) ) {
+			add_option( $key, $val, '', 'no' );
+		}
+	}
+
+	vpdl_sync_official_defaults();
 }
 
 /**
- * Seeds default professional services rates and catalog items.
+ * Seeds default professional services rates and catalog items using a single lookup query.
+ *
+ * @return void
  */
 function vpdl_seed_services_single() {
 	global $wpdb;
@@ -309,12 +389,21 @@ function vpdl_seed_services_single() {
 		array( 'category' => 'BSM', 'code' => 'BSM 03', 'description' => 'Party Wall Agreements and Advice for Adjoining Owner up to three', 'fee' => 1425.00 ),
 	);
 
+	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	$existing_rows = $wpdb->get_results( "SELECT category, code FROM {$table}" );
+	$existing_map  = array();
+	if ( is_array( $existing_rows ) ) {
+		foreach ( $existing_rows as $row ) {
+			$existing_map[ $row->category . '|' . $row->code ] = true;
+		}
+	}
+
 	foreach ( $services as $s ) {
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$exists = $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$table} WHERE category = %s AND code = %s", $s['category'], $s['code'] ) );
-		if ( ! $exists ) {
+		$lookup_key = $s['category'] . '|' . $s['code'];
+		if ( ! isset( $existing_map[ $lookup_key ] ) ) {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
 			$wpdb->insert( $table, $s, array( '%s', '%s', '%s', '%f' ) );
+			$existing_map[ $lookup_key ] = true;
 		}
 	}
 }

@@ -1,18 +1,50 @@
 <?php
 /**
- * VPDL REST API Bridge: Share Pulse Data & Fetch Theme Data
+ * VPDL REST API Bridge: Share Pulse Data, Receive Theme Leads & Fetch Theme Data
  * File: inc/rest-api.php
  *
  * @package VPDLManagement
- * @version 1.2.0
+ * @version 1.3.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+/**
+ * Resolve shared API key from wp-config constant or VPDL settings option.
+ *
+ * @return string
+ */
+function vpdl_pulse_resolve_shared_api_key() {
+	if ( defined( 'VPDL_SHARED_API_KEY' ) && '' !== trim( (string) VPDL_SHARED_API_KEY ) ) {
+		return (string) VPDL_SHARED_API_KEY;
+	}
+	if ( function_exists( 'vpdl_get_api_secret_key' ) ) {
+		return vpdl_get_api_secret_key();
+	}
+	return (string) get_option( 'vpdl_api_secret_key', '' );
+}
+
+/**
+ * Resolve target Planning/Theme subdomain URL.
+ *
+ * @return string
+ */
+function vpdl_pulse_resolve_theme_base_url() {
+	if ( defined( 'VPDL_PLANNING_SITE_URL' ) && '' !== trim( (string) VPDL_PLANNING_SITE_URL ) ) {
+		return untrailingslashit( esc_url_raw( (string) VPDL_PLANNING_SITE_URL ) );
+	}
+	$saved_origin = (string) get_option( 'vpdl_theme_origin_url', '' );
+	if ( '' !== trim( $saved_origin ) ) {
+		return untrailingslashit( esc_url_raw( $saved_origin ) );
+	}
+	return 'https://planning.vpdl.co.uk';
+}
+
 add_action( 'rest_api_init', 'vpdl_pulse_register_rest_routes' );
 function vpdl_pulse_register_rest_routes() {
+	// 1. Read Pulse CRM metrics, quotes, invoices, receipts & tariffs for the Theme subdomain.
 	register_rest_route(
 		'pulse/v1',
 		'/pulse-data',
@@ -34,25 +66,33 @@ function vpdl_pulse_register_rest_routes() {
 			),
 		)
 	);
+
+	// 2. Receive leads / quote calculator estimates / enquiries submitted from the Theme subdomain.
+	register_rest_route(
+		'pulse/v1',
+		'/intake',
+		array(
+			'methods'             => WP_REST_Server::CREATABLE,
+			'callback'            => 'vpdl_pulse_receive_intake_callback',
+			'permission_callback' => 'vpdl_pulse_verify_api_key',
+		)
+	);
 }
 
 /**
- * Verify shared API key for incoming requests from planning.vpdl.co.uk.
+ * Verify shared API key via HTTP X-VPDL-API-Key header for incoming requests from Theme subdomain.
  *
  * @param WP_REST_Request $request REST request object.
  * @return bool|WP_Error
  */
 function vpdl_pulse_verify_api_key( $request ) {
-	$provided = $request->get_header( 'x-vpdl-api-key' );
-	if ( empty( $provided ) ) {
-		$provided = $request->get_param( 'api_key' );
-	}
+	$provided = (string) $request->get_header( 'x-vpdl-api-key' );
+	$expected = vpdl_pulse_resolve_shared_api_key();
 
-	$expected = defined( 'VPDL_SHARED_API_KEY' ) ? (string) VPDL_SHARED_API_KEY : '';
-	if ( empty( $expected ) || empty( $provided ) || ! hash_equals( $expected, (string) $provided ) ) {
+	if ( '' === $expected || '' === $provided || ! hash_equals( $expected, $provided ) ) {
 		return new WP_Error(
 			'pulse_api_forbidden',
-			__( 'Invalid or missing shared API key.', 'vpdl-management' ),
+			__( 'Invalid or missing X-VPDL-API-Key header.', 'vpdl-management' ),
 			array( 'status' => 403 )
 		);
 	}
@@ -82,9 +122,10 @@ function vpdl_pulse_get_data_callback( $request ) {
 	$payload = array(
 		'source_site' => home_url(),
 		'plugin'      => 'VPDL Project Management & CRM OS',
-		'version'     => defined( 'VPDL_VERSION' ) ? VPDL_VERSION : '1.2.0',
+		'version'     => defined( 'VPDL_VERSION' ) ? VPDL_VERSION : '1.3.1',
 		'currency'    => (string) get_option( 'vpdl_currency', '£' ),
 		'vat_rate'    => (float) get_option( 'vpdl_vat_rate', 20.00 ),
+		'logo_url'    => function_exists( 'vpdl_get_company_logo_url' ) ? vpdl_get_company_logo_url() : '',
 		'fetched_at'  => current_time( 'c' ),
 	);
 
@@ -94,9 +135,9 @@ function vpdl_pulse_get_data_callback( $request ) {
 	}
 
 	if ( in_array( $resource, array( 'all', 'quotes' ), true ) ) {
-		$payload['quotations'] = $wpdb->get_results(
+		$quotes = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT q.id, q.quote_number, q.customer_id, c.name AS customer_name, q.total_sqm, q.subtotal, q.vat_amount, q.grand_total, q.status, q.created_at
+				"SELECT q.id, q.quote_number, q.customer_id, c.name AS customer_name, q.total_sqm, q.subtotal, q.vat_amount, q.grand_total, q.status, q.access_token, q.created_at
 				 FROM {$t_quotes} q
 				 LEFT JOIN {$t_cust} c ON q.customer_id = c.id
 				 ORDER BY q.id DESC
@@ -104,12 +145,24 @@ function vpdl_pulse_get_data_callback( $request ) {
 				$limit
 			)
 		);
+		if ( is_array( $quotes ) ) {
+			foreach ( $quotes as $q ) {
+				$q->view_url = add_query_arg(
+					array(
+						'vpdl_view' => 'quote',
+						'token'     => $q->access_token,
+					),
+					home_url( '/' )
+				);
+			}
+		}
+		$payload['quotations'] = $quotes;
 	}
 
 	if ( in_array( $resource, array( 'all', 'invoices' ), true ) ) {
-		$payload['invoices'] = $wpdb->get_results(
+		$invoices = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT i.id, i.invoice_number, i.quote_id, i.customer_id, c.name AS customer_name, i.subtotal, i.vat_amount, i.grand_total, i.payment_status, i.created_at
+				"SELECT i.id, i.invoice_number, i.quote_id, i.customer_id, c.name AS customer_name, i.subtotal, i.vat_amount, i.grand_total, i.payment_status, i.access_token, i.created_at
 				 FROM {$t_inv} i
 				 LEFT JOIN {$t_cust} c ON i.customer_id = c.id
 				 ORDER BY i.id DESC
@@ -117,12 +170,24 @@ function vpdl_pulse_get_data_callback( $request ) {
 				$limit
 			)
 		);
+		if ( is_array( $invoices ) ) {
+			foreach ( $invoices as $inv ) {
+				$inv->view_url = add_query_arg(
+					array(
+						'vpdl_view' => 'invoice',
+						'token'     => $inv->access_token,
+					),
+					home_url( '/' )
+				);
+			}
+		}
+		$payload['invoices'] = $invoices;
 	}
 
 	if ( in_array( $resource, array( 'all', 'receipts' ), true ) ) {
-		$payload['receipts'] = $wpdb->get_results(
+		$receipts = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT r.id, r.receipt_number, r.invoice_id, r.customer_id, c.name AS customer_name, r.amount_paid, r.payment_method, r.payment_reference, r.paid_date
+				"SELECT r.id, r.receipt_number, r.invoice_id, r.customer_id, c.name AS customer_name, r.amount_paid, r.payment_method, r.payment_reference, r.paid_date, r.access_token
 				 FROM {$t_receipts} r
 				 LEFT JOIN {$t_cust} c ON r.customer_id = c.id
 				 ORDER BY r.id DESC
@@ -130,6 +195,18 @@ function vpdl_pulse_get_data_callback( $request ) {
 				$limit
 			)
 		);
+		if ( is_array( $receipts ) ) {
+			foreach ( $receipts as $rec ) {
+				$rec->view_url = add_query_arg(
+					array(
+						'vpdl_view' => 'receipt',
+						'token'     => $rec->access_token,
+					),
+					home_url( '/' )
+				);
+			}
+		}
+		$payload['receipts'] = $receipts;
 	}
 
 	if ( in_array( $resource, array( 'all', 'inquiries' ), true ) ) {
@@ -161,6 +238,93 @@ function vpdl_pulse_get_data_callback( $request ) {
 	return new WP_REST_Response( $payload, 200 );
 }
 
+/**
+ * Receive cross-subdomain lead / calculator quote / consultation intake from Theme subdomain.
+ *
+ * @param WP_REST_Request $request REST request object.
+ * @return WP_REST_Response|WP_Error
+ */
+function vpdl_pulse_receive_intake_callback( $request ) {
+	global $wpdb;
+
+	$params = $request->get_json_params();
+	if ( ! is_array( $params ) || empty( $params ) ) {
+		$params = $request->get_body_params();
+	}
+
+	$name     = sanitize_text_field( (string) ( $params['name'] ?? '' ) );
+	$phone    = sanitize_text_field( (string) ( $params['phone'] ?? '' ) );
+	$email    = sanitize_email( (string) ( $params['email'] ?? '' ) );
+	$address  = sanitize_textarea_field( (string) ( $params['site_address'] ?? ( $params['location'] ?? '' ) ) );
+	$postcode = strtoupper( sanitize_text_field( (string) ( $params['postcode'] ?? '' ) ) );
+	$service  = sanitize_text_field( (string) ( $params['service_category'] ?? 'Website Enquiry' ) );
+	$notes    = sanitize_textarea_field( (string) ( $params['notes'] ?? '' ) );
+	$source   = sanitize_text_field( (string) ( $params['lead_source'] ?? 'Planning Theme Bridge' ) );
+
+	if ( '' === $name || '' === $phone ) {
+		return new WP_Error(
+			'vpdl_intake_invalid',
+			__( 'Client name and phone number are required.', 'vpdl-management' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	$t_cust = $wpdb->prefix . 'vpdl_customers';
+	$t_inq  = $wpdb->prefix . 'vpdl_inquiries';
+
+	// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	$existing_id = 0;
+	if ( '' !== $email && is_email( $email ) ) {
+		$existing_id = (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$t_cust} WHERE email = %s LIMIT 1", $email ) );
+	}
+	if ( $existing_id <= 0 ) {
+		$existing_id = (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$t_cust} WHERE phone = %s LIMIT 1", $phone ) );
+	}
+
+	if ( $existing_id > 0 ) {
+		$customer_id = $existing_id;
+	} else {
+		$wpdb->insert(
+			$t_cust,
+			array(
+				'name'         => $name,
+				'email'        => $email,
+				'phone'        => $phone,
+				'site_address' => $address,
+				'postcode'     => $postcode,
+				'client_type'  => 'Homeowner',
+				'lead_source'  => $source,
+			),
+			array( '%s', '%s', '%s', '%s', '%s', '%s', '%s' )
+		);
+		$customer_id = (int) $wpdb->insert_id;
+	}
+
+	$wpdb->insert(
+		$t_inq,
+		array(
+			'customer_id'      => $customer_id,
+			'service_category' => $service,
+			'notes'            => $notes,
+			'status'           => 'New',
+			'created_by'       => 'Theme Web Bridge',
+		),
+		array( '%d', '%s', '%s', '%s', '%s' )
+	);
+	$inquiry_id = (int) $wpdb->insert_id;
+	// phpcs:enable
+
+	return new WP_REST_Response(
+		array(
+			'success'     => true,
+			'customer_id' => $customer_id,
+			'inquiry_id'  => $inquiry_id,
+			'recorded_at' => current_time( 'c' ),
+		),
+		201
+	);
+}
+
 if ( ! function_exists( 'vpdl_fetch_data_from_theme' ) ) {
 	/**
 	 * Fetch data from planning.vpdl.co.uk REST API (/wp-json/planning/v1/theme-data).
@@ -171,20 +335,18 @@ if ( ! function_exists( 'vpdl_fetch_data_from_theme' ) ) {
 	 * @return array|WP_Error
 	 */
 	function vpdl_fetch_data_from_theme( $post_type = '', $force_refresh = false, $per_page = 100 ) {
-		$theme_base_url = defined( 'VPDL_PLANNING_SITE_URL' )
-			? untrailingslashit( VPDL_PLANNING_SITE_URL )
-			: 'https://planning.vpdl.co.uk';
+		$theme_base_url = vpdl_pulse_resolve_theme_base_url();
+		$api_key        = vpdl_pulse_resolve_shared_api_key();
 
-		$api_key = defined( 'VPDL_SHARED_API_KEY' ) ? (string) VPDL_SHARED_API_KEY : '';
-		if ( empty( $api_key ) ) {
-			return new WP_Error( 'missing_api_key', __( 'VPDL_SHARED_API_KEY is not defined in wp-config.php.', 'vpdl-management' ) );
+		if ( '' === $api_key ) {
+			return new WP_Error( 'missing_api_key', __( 'Shared API key is not configured.', 'vpdl-management' ) );
 		}
 
 		$query_args = array(
 			'per_page' => max( 1, min( 100, (int) $per_page ) ),
 			'page'     => 1,
 		);
-		if ( ! empty( $post_type ) ) {
+		if ( '' !== trim( (string) $post_type ) ) {
 			$query_args['post_type'] = sanitize_key( $post_type );
 		}
 
@@ -219,7 +381,11 @@ if ( ! function_exists( 'vpdl_fetch_data_from_theme' ) ) {
 		if ( $code < 200 || $code >= 300 || ! is_array( $body ) ) {
 			return new WP_Error(
 				'theme_api_error',
-				sprintf( __( 'Theme API returned status %d.', 'vpdl-management' ), (int) $code ),
+				sprintf(
+					/* translators: %d: HTTP response status code */
+					__( 'Theme API returned status %d.', 'vpdl-management' ),
+					(int) $code
+				),
 				array( 'status' => $code, 'body' => $body )
 			);
 		}

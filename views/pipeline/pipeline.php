@@ -4,7 +4,7 @@
  * File: views/pipeline/pipeline.php
  *
  * @package VPDLManagement
- * @version 1.1.0
+ * @version 1.3.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -20,22 +20,24 @@ global $wpdb;
 $t_inq    = $wpdb->prefix . 'vpdl_inquiries';
 $t_quotes = $wpdb->prefix . 'vpdl_quotations';
 $t_inv    = $wpdb->prefix . 'vpdl_invoices';
-$t_cust   = $wpdb->prefix . 'vpdl_customers';
 
 $currency      = (string) get_option( 'vpdl_currency', '£' );
 $business_name = (string) get_option( 'vpdl_business_name', 'VOLUME PLANNING AND DEVELOPMENTS LIMITED' );
 $reg_no        = (string) get_option( 'vpdl_reg_no', '08456916' );
 $vat_number    = (string) get_option( 'vpdl_vat_number', '' );
-$b_address     = (string) get_option( 'vpdl_address', 'London, England' );
-$b_phone       = (string) get_option( 'vpdl_phone', '+44 3333 445 807' );
+$logo_url      = function_exists( 'vpdl_get_company_logo_url' ) ? vpdl_get_company_logo_url() : '';
 $base_url      = admin_url( 'admin.php?page=vpdl&view=pipeline' );
 $is_admin      = current_user_can( 'manage_options' );
+$can_manage    = $is_admin || current_user_can( 'vpdl_manage_customers' );
 
 $raw_sub     = isset( $_GET['sub'] ) ? sanitize_key( wp_unslash( $_GET['sub'] ) ) : 'register';
 $valid_subs  = array( 'register', 'add', 'edit', 'case', 'delete' );
 $current_sub = in_array( $raw_sub, $valid_subs, true ) ? $raw_sub : 'register';
 
 if ( 'delete' === $current_sub && ! $is_admin ) {
+	$current_sub = 'register';
+}
+if ( in_array( $current_sub, array( 'add', 'edit' ), true ) && ! $can_manage ) {
 	$current_sub = 'register';
 }
 
@@ -50,37 +52,98 @@ $alerts = array(
 );
 
 // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-// Mutually exclusive stage counts to prevent double-counting in conversion metric.
-$count_inq  = (int) $wpdb->get_var( "SELECT COUNT(id) FROM {$t_inq} WHERE status NOT IN ('Won', 'In Progress')" );
-$count_quot = (int) $wpdb->get_var( "SELECT COUNT(id) FROM {$t_quotes} WHERE status NOT IN ('Converted', 'Invoiced')" );
-$count_prog = (int) $wpdb->get_var( "SELECT COUNT(id) FROM {$t_inq} WHERE status = 'In Progress'" );
-$count_due  = (int) $wpdb->get_var( "SELECT COUNT(id) FROM {$t_inv} WHERE payment_status = 'Unpaid'" );
-$count_paid = (int) $wpdb->get_var( "SELECT COUNT(id) FROM {$t_inv} WHERE payment_status = 'Paid'" );
+// Aggregated mutually exclusive stage counts (3 queries instead of 7).
+$inq_stats = $wpdb->get_row(
+	"SELECT
+		COALESCE(SUM(CASE WHEN status NOT IN ('Won', 'In Progress') THEN 1 ELSE 0 END), 0) AS c_inq,
+		COALESCE(SUM(CASE WHEN status = 'In Progress' THEN 1 ELSE 0 END), 0) AS c_prog
+	 FROM {$t_inq}"
+);
+$count_inq  = $inq_stats ? (int) $inq_stats->c_inq : 0;
+$count_prog = $inq_stats ? (int) $inq_stats->c_prog : 0;
 
-$sum_due   = (float) $wpdb->get_var( "SELECT COALESCE(SUM(grand_total), 0.00) FROM {$t_inv} WHERE payment_status = 'Unpaid'" );
-$sum_paid  = (float) $wpdb->get_var( "SELECT COALESCE(SUM(grand_total), 0.00) FROM {$t_inv} WHERE payment_status = 'Paid'" );
+$count_quot = (int) $wpdb->get_var( "SELECT COUNT(id) FROM {$t_quotes} WHERE status NOT IN ('Converted', 'Invoiced')" );
+
+$inv_stats = $wpdb->get_row(
+	"SELECT
+		COALESCE(SUM(CASE WHEN payment_status = 'Unpaid' THEN 1 ELSE 0 END), 0) AS c_due,
+		COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN 1 ELSE 0 END), 0) AS c_paid,
+		COALESCE(SUM(CASE WHEN payment_status = 'Unpaid' THEN grand_total ELSE 0.00 END), 0.00) AS s_due,
+		COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN grand_total ELSE 0.00 END), 0.00) AS s_paid
+	 FROM {$t_inv}"
+);
+$count_due  = $inv_stats ? (int) $inv_stats->c_due : 0;
+$count_paid = $inv_stats ? (int) $inv_stats->c_paid : 0;
+$sum_due    = $inv_stats ? (float) $inv_stats->s_due : 0.00;
+$sum_paid   = $inv_stats ? (float) $inv_stats->s_paid : 0.00;
+// phpcs:enable
+
 $total_all = $count_inq + $count_quot + $count_prog + $count_due + $count_paid;
 $conv_rate = $total_all > 0 ? round( ( $count_paid / $total_all ) * 100, 1 ) : 0;
-// phpcs:enable
 ?>
 
 <div class="vpdl-pipeline-container" id="vpdlPipelineModule">
+	<style>
+		.vpdl-pipeline-container .vpdl-pipe-exec-bar {
+			border-left: 4px solid #D71920;
+		}
+		.vpdl-pipeline-container .vpdl-pipe-icon-badge {
+			background: #0B0B0D !important;
+			color: #ffffff !important;
+		}
+		.vpdl-pipeline-container .vpdl-badge-live {
+			background: rgba(92, 77, 140, 0.12) !important;
+			color: #5C4D8C !important;
+			border: 1px solid rgba(92, 77, 140, 0.25);
+		}
+		.vpdl-pipeline-container .vpdl-badge-dot {
+			background: #D71920 !important;
+		}
+		.vpdl-pipeline-container .vpdl-val-due {
+			color: #D71920 !important;
+		}
+		.vpdl-pipeline-container .vpdl-val-paid {
+			color: #5482B9 !important;
+		}
+		.vpdl-pipeline-container .vpdl-val-conv {
+			color: #5C4D8C !important;
+		}
+		.vpdl-pipeline-container .vpdl-btn-plain-red {
+			background: #D71920 !important;
+			color: #ffffff !important;
+			border-color: #D71920 !important;
+		}
+		.vpdl-pipeline-container .vpdl-btn-plain-red:hover {
+			background: #B01218 !important;
+			border-color: #B01218 !important;
+		}
+		.vpdl-pipeline-container .vpdl-btn-plain-dark {
+			background: #0B0B0D !important;
+			color: #ffffff !important;
+			border-color: #0B0B0D !important;
+		}
+	</style>
 
 	<?php if ( isset( $alerts[ $msg_code ] ) ) : ?>
-		<div class="vpdl-pipe-panel vpdl-no-print" style="padding: 12px 18px; margin-bottom: 16px; border-left: 4px solid <?php echo 'error' === $alerts[ $msg_code ]['type'] ? '#ef4444' : '#10b981'; ?>; color: <?php echo 'error' === $alerts[ $msg_code ]['type'] ? '#b91c1c' : '#065f46'; ?>; font-weight: 700; font-size: 13px; display: flex; align-items: center; gap: 10px;">
+		<div class="vpdl-pipe-panel vpdl-no-print" style="padding: 12px 18px; margin-bottom: 16px; border-left: 4px solid <?php echo 'error' === $alerts[ $msg_code ]['type'] ? '#D71920' : '#5482B9'; ?>; color: <?php echo 'error' === $alerts[ $msg_code ]['type'] ? '#D71920' : '#0B0B0D'; ?>; font-weight: 700; font-size: 13px; display: flex; align-items: center; gap: 10px;">
 			<?php echo vpdl_get_svg( 'error' === $alerts[ $msg_code ]['type'] ? 'close' : 'check', '', 16 ); ?>
 			<span><?php echo esc_html( $alerts[ $msg_code ]['msg'] ); ?></span>
 		</div>
 	<?php endif; ?>
 
-	<!-- Print Audit Header -->
+	<!-- Print Audit Header with VPDL Logo -->
 	<div class="vpdl-print-header">
-		<div style="display: flex; justify-content: space-between; align-items: flex-end;">
-			<div>
-				<h1 class="vpdl-modal-bizname"><?php echo esc_html( $business_name ); ?></h1>
-				<div class="vpdl-modal-bizmeta">
-					<?php esc_html_e( 'UK Practice Registry CRN:', 'vpdl-management' ); ?> <strong><?php echo esc_html( $reg_no ); ?></strong> 
-					<?php if ( ! empty( $vat_number ) ) : ?> | <?php esc_html_e( 'VAT:', 'vpdl-management' ); ?> <strong><?php echo esc_html( $vat_number ); ?></strong><?php endif; ?>
+		<div style="display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #D71920; padding-bottom: 12px;">
+			<div style="display: flex; align-items: center; gap: 14px;">
+				<?php if ( '' !== $logo_url ) : ?>
+					<img src="<?php echo esc_url( $logo_url ); ?>" alt="<?php echo esc_attr( $business_name ); ?>" style="max-height: 44px; width: auto; display: block;">
+				<?php endif; ?>
+				<div>
+					<h1 class="vpdl-modal-bizname" style="color: #0B0B0D;"><?php echo esc_html( $business_name ); ?></h1>
+					<div class="vpdl-modal-bizmeta">
+						<?php esc_html_e( 'UK Practice Registry CRN:', 'vpdl-management' ); ?> <strong><?php echo esc_html( $reg_no ); ?></strong>
+						<?php if ( ! empty( $vat_number ) ) : ?> | <?php esc_html_e( 'VAT:', 'vpdl-management' ); ?> <strong><?php echo esc_html( $vat_number ); ?></strong><?php endif; ?>
+					</div>
 				</div>
 			</div>
 			<div style="text-align: right; font-size: 11px; color: #475569;">
@@ -90,7 +153,7 @@ $conv_rate = $total_all > 0 ? round( ( $count_paid / $total_all ) * 100, 1 ) : 0
 		</div>
 	</div>
 
-	<!-- Executive Bar -->
+	<!-- Executive Bar (Plain Solid Brand Colors) -->
 	<div class="vpdl-pipe-panel vpdl-pipe-exec-bar vpdl-no-print">
 		<div class="vpdl-pipe-exec-left">
 			<div class="vpdl-pipe-icon-badge">
@@ -128,10 +191,12 @@ $conv_rate = $total_all > 0 ? round( ( $count_paid / $total_all ) * 100, 1 ) : 0
 				</div>
 			</div>
 
-			<a href="<?php echo esc_url( add_query_arg( 'sub', 'add', $base_url ) ); ?>" class="vpdl-btn-action" style="text-decoration: none; background: var(--vpdl-accent); color: #ffffff; border-color: var(--vpdl-accent);">
-				<?php echo vpdl_get_svg( 'plus', '', 14 ); ?>
-				<span><?php esc_html_e( 'Add Project', 'vpdl-management' ); ?></span>
-			</a>
+			<?php if ( $can_manage ) : ?>
+				<a href="<?php echo esc_url( add_query_arg( 'sub', 'add', $base_url ) ); ?>" class="vpdl-btn-action vpdl-btn-plain-red" style="text-decoration: none;">
+					<?php echo vpdl_get_svg( 'plus', '', 14 ); ?>
+					<span><?php esc_html_e( 'Add Project', 'vpdl-management' ); ?></span>
+				</a>
+			<?php endif; ?>
 
 			<button type="button" data-action="print-window" class="vpdl-btn-action">
 				<?php echo vpdl_get_svg( 'printer', '', 15 ); ?>
@@ -142,22 +207,26 @@ $conv_rate = $total_all > 0 ? round( ( $count_paid / $total_all ) * 100, 1 ) : 0
 
 	<!-- Separate Sub-Pages Navigation Bar -->
 	<nav class="vpdl-no-print" style="display: flex; gap: 10px; margin-bottom: 16px; flex-wrap: wrap;" aria-label="<?php esc_attr_e( 'Pipeline Pages', 'vpdl-management' ); ?>">
-		<a href="<?php echo esc_url( add_query_arg( 'sub', 'register', $base_url ) ); ?>" class="vpdl-btn-action" style="text-decoration: none; <?php echo in_array( $current_sub, array( 'register', 'case', 'edit', 'delete' ), true ) ? 'background: var(--vpdl-accent); color: #ffffff; border-color: var(--vpdl-accent);' : ''; ?>">
+		<a href="<?php echo esc_url( add_query_arg( 'sub', 'register', $base_url ) ); ?>" class="vpdl-btn-action <?php echo in_array( $current_sub, array( 'register', 'case', 'edit', 'delete' ), true ) ? 'vpdl-btn-plain-dark' : ''; ?>" style="text-decoration: none;">
 			<?php echo vpdl_get_svg( 'pipeline', '', 14 ); ?>
 			<span><?php esc_html_e( 'Lifecycle Register', 'vpdl-management' ); ?></span>
 		</a>
 
-		<a href="<?php echo esc_url( add_query_arg( 'sub', 'add', $base_url ) ); ?>" class="vpdl-btn-action" style="text-decoration: none; <?php echo ( 'add' === $current_sub ) ? 'background: var(--vpdl-accent); color: #ffffff; border-color: var(--vpdl-accent);' : ''; ?>">
-			<?php echo vpdl_get_svg( 'plus', '', 14 ); ?>
-			<span><?php esc_html_e( 'Add Pipeline Enquiry', 'vpdl-management' ); ?></span>
-		</a>
+		<?php if ( $can_manage ) : ?>
+			<a href="<?php echo esc_url( add_query_arg( 'sub', 'add', $base_url ) ); ?>" class="vpdl-btn-action <?php echo ( 'add' === $current_sub ) ? 'vpdl-btn-plain-red' : ''; ?>" style="text-decoration: none;">
+				<?php echo vpdl_get_svg( 'plus', '', 14 ); ?>
+				<span><?php esc_html_e( 'Add Pipeline Enquiry', 'vpdl-management' ); ?></span>
+			</a>
+		<?php endif; ?>
 	</nav>
 
 	<!-- Load Active Sub-Page -->
-	<div class="vpdl-pipeline-page-content">
+	<div class="vpdl-pipeline-page-content" id="vpdlPipelinePageContent">
 		<?php
-		$page_file = __DIR__ . '/page-' . $current_sub . '.php';
-		if ( file_exists( $page_file ) ) {
+		$base_dir  = realpath( __DIR__ );
+		$page_file = $base_dir ? realpath( $base_dir . '/page-' . $current_sub . '.php' ) : false;
+
+		if ( $page_file && 0 === strpos( $page_file, $base_dir . DIRECTORY_SEPARATOR ) && file_exists( $page_file ) ) {
 			include $page_file;
 		} else {
 			echo '<div class="vpdl-pipe-panel" style="padding: 32px; text-align: center;">';

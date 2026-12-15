@@ -4,20 +4,89 @@
  * File: views/purchase-orders/page-add.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.3.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! current_user_can( 'vpdl_manage_po' ) && ! current_user_can( 'manage_options' ) ) {
+	wp_die( esc_html__( 'Forbidden: Insufficient privileges.', 'vpdl-management' ), 403 );
+}
+
+global $wpdb;
+
+$t_supp             = isset( $t_supp ) ? $t_supp : $wpdb->prefix . 'vpdl_suppliers';
+$currency           = isset( $currency ) ? (string) $currency : (string) get_option( 'vpdl_currency', '£' );
+$vat_rate           = isset( $vat_rate ) ? (float) $vat_rate : (float) get_option( 'vpdl_vat_rate', 20.00 );
+$base_url           = isset( $base_url ) ? (string) $base_url : admin_url( 'admin.php?page=vpdl&view=purchase-orders' );
+$preset_supplier_id = isset( $preset_supplier_id ) ? absint( $preset_supplier_id ) : ( isset( $_GET['supplier_id'] ) ? absint( $_GET['supplier_id'] ) : 0 );
+
 // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 $suppliers = $wpdb->get_results( "SELECT id, company_name, category, phone, email FROM {$t_supp} WHERE status = 'Active' ORDER BY company_name ASC" );
 ?>
 
-<div class="vpdl-po-card vpdl-po-form-card">
+<style>
+	.vpdl-po-add-root {
+		border-top: 4px solid #D71920 !important;
+	}
+	.vpdl-po-add-root .vpdl-po-req {
+		color: #D71920 !important;
+	}
+	.vpdl-po-add-root .vpdl-po-items-header {
+		background: #0B0B0D !important;
+		color: #ffffff !important;
+		border-radius: 6px;
+		padding: 8px 10px;
+	}
+	.vpdl-po-add-root .vpdl-po-items-header > div {
+		color: #ffffff !important;
+	}
+	.vpdl-po-add-root .vpdl-btn-add-item {
+		border-color: #5482B9 !important;
+		color: #5482B9 !important;
+		background: rgba(84, 130, 185, 0.08) !important;
+		cursor: pointer;
+	}
+	.vpdl-po-add-root .vpdl-btn-add-item:hover {
+		background: #5482B9 !important;
+		color: #ffffff !important;
+	}
+	.vpdl-po-add-root .vpdl-btn-remove-row {
+		color: #D71920 !important;
+		border-color: rgba(215, 25, 32, 0.28) !important;
+		cursor: pointer;
+	}
+	.vpdl-po-add-root .vpdl-btn-remove-row:hover {
+		background: #D71920 !important;
+		color: #ffffff !important;
+	}
+	.vpdl-po-add-root .vpdl-po-summary-box {
+		border-top: 3px solid #5C4D8C !important;
+	}
+	.vpdl-po-add-root .vpdl-po-summary-grand {
+		color: #D71920 !important;
+		border-top: 2px solid #D71920 !important;
+	}
+	.vpdl-po-add-root .vpdl-po-btn-submit {
+		background: #D71920 !important;
+		border-color: #D71920 !important;
+		color: #ffffff !important;
+		cursor: pointer;
+	}
+	.vpdl-po-add-root .vpdl-po-btn-submit:hover {
+		background: #B01218 !important;
+		border-color: #B01218 !important;
+	}
+</style>
+
+<div class="vpdl-po-card vpdl-po-form-card vpdl-po-add-root" id="vpdlPoAddCard">
 	<div class="vpdl-po-form-header" style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap;">
 		<div>
+			<div style="font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; color: #5C4D8C; margin-bottom: 4px;">
+				<?php esc_html_e( 'PROCUREMENT & SUPPLY DISPATCH', 'vpdl-management' ); ?>
+			</div>
 			<h3 class="vpdl-po-form-title">
 				<?php echo vpdl_get_svg( 'plus', '', 18 ); ?>
 				<span><?php esc_html_e( 'New Purchase Order Requisition', 'vpdl-management' ); ?></span>
@@ -42,12 +111,20 @@ $suppliers = $wpdb->get_results( "SELECT id, company_name, category, phone, emai
 				<label for="vpdl_po_supplier_id"><?php esc_html_e( 'Supplier / Vendor', 'vpdl-management' ); ?> <span class="vpdl-po-req">*</span></label>
 				<select name="supplier_id" id="vpdl_po_supplier_id" required class="vpdl-po-select">
 					<option value=""><?php esc_html_e( '-- Choose Supplier --', 'vpdl-management' ); ?></option>
-					<?php foreach ( $suppliers as $supp ) : ?>
-						<option value="<?php echo esc_attr( (string) $supp->id ); ?>" <?php selected( $preset_supplier_id, (int) $supp->id ); ?>>
-							<?php echo esc_html( (string) $supp->company_name . ' (' . (string) $supp->category . ')' ); ?>
-						</option>
-					<?php endforeach; ?>
+					<?php if ( is_array( $suppliers ) ) : ?>
+						<?php foreach ( $suppliers as $supp ) : ?>
+							<option value="<?php echo esc_attr( (string) $supp->id ); ?>" <?php selected( $preset_supplier_id, (int) $supp->id ); ?>>
+								<?php echo esc_html( (string) $supp->company_name . ' (' . (string) $supp->category . ')' ); ?>
+							</option>
+						<?php endforeach; ?>
+					<?php endif; ?>
 				</select>
+				<?php if ( empty( $suppliers ) ) : ?>
+					<div style="font-size: 11.5px; margin-top: 6px; color: #D71920;">
+						<?php esc_html_e( 'No active suppliers found.', 'vpdl-management' ); ?>
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=vpdl&view=suppliers&sub=add' ) ); ?>" style="color: #5482B9; font-weight: 700;"><?php esc_html_e( 'Register a supplier first', 'vpdl-management' ); ?></a>
+					</div>
+				<?php endif; ?>
 			</div>
 
 			<div>
@@ -78,7 +155,15 @@ $suppliers = $wpdb->get_results( "SELECT id, company_name, category, phone, emai
 			<div class="vpdl-po-items-header">
 				<div><?php esc_html_e( 'Item Description', 'vpdl-management' ); ?></div>
 				<div><?php esc_html_e( 'Qty', 'vpdl-management' ); ?></div>
-				<div><?php printf( esc_html__( 'Unit Price (%s)', 'vpdl-management' ), esc_html( $currency ) ); ?></div>
+				<div>
+					<?php
+					printf(
+						/* translators: %s: currency symbol */
+						esc_html__( 'Unit Price (%s)', 'vpdl-management' ),
+						esc_html( $currency )
+					);
+					?>
+				</div>
 				<div style="text-align: right;"><?php esc_html_e( 'Line Total', 'vpdl-management' ); ?></div>
 				<div></div>
 			</div>
@@ -88,9 +173,9 @@ $suppliers = $wpdb->get_results( "SELECT id, company_name, category, phone, emai
 					<input type="text" name="items[0][description]" placeholder="<?php esc_attr_e( 'e.g. 203x133x25 UB Universal Steel Beam (6m length)', 'vpdl-management' ); ?>" required class="vpdl-po-input">
 					<input type="number" step="1" min="1" name="items[0][quantity]" value="1" required class="vpdl-po-input vpdl-calc-qty">
 					<input type="number" step="0.01" min="0" name="items[0][unit_price]" value="0.00" required class="vpdl-po-input vpdl-calc-price">
-					<div class="vpdl-po-item-total"><?php echo esc_html( $currency ); ?>0.00</div>
+					<div class="vpdl-po-item-total" style="font-family: monospace; font-weight: 700; color: #0B0B0D;"><?php echo esc_html( $currency ); ?>0.00</div>
 					<input type="hidden" name="items[0][total]" class="vpdl-hidden-line-total" value="0.00">
-					<button type="button" class="vpdl-btn-remove-row" data-action="remove-row" title="<?php esc_attr_e( 'Remove Row', 'vpdl-management' ); ?>">×</button>
+					<button type="button" class="vpdl-btn-remove-row" data-action="remove-row" title="<?php esc_attr_e( 'Remove Row', 'vpdl-management' ); ?>">&times;</button>
 				</div>
 			</div>
 
@@ -110,22 +195,30 @@ $suppliers = $wpdb->get_results( "SELECT id, company_name, category, phone, emai
 			<div class="vpdl-po-summary-box">
 				<div class="vpdl-po-summary-row">
 					<span><?php esc_html_e( 'Subtotal Ex. VAT:', 'vpdl-management' ); ?></span>
-					<strong id="poDisplaySubtotal"><?php echo esc_html( $currency ); ?>0.00</strong>
+					<strong id="poDisplaySubtotal" style="font-family: monospace;"><?php echo esc_html( $currency ); ?>0.00</strong>
 				</div>
 				<div class="vpdl-po-summary-row">
-					<span><?php printf( esc_html__( 'VAT (%s%%):', 'vpdl-management' ), esc_html( (string) $vat_rate ) ); ?></span>
-					<strong id="poDisplayVat"><?php echo esc_html( $currency ); ?>0.00</strong>
+					<span>
+						<?php
+						printf(
+							/* translators: %s: VAT percentage */
+							esc_html__( 'VAT (%s%%):', 'vpdl-management' ),
+							esc_html( (string) $vat_rate )
+						);
+						?>
+					</span>
+					<strong id="poDisplayVat" style="font-family: monospace;"><?php echo esc_html( $currency ); ?>0.00</strong>
 				</div>
 				<div class="vpdl-po-summary-grand">
 					<span><?php esc_html_e( 'Grand Total:', 'vpdl-management' ); ?></span>
-					<strong id="poDisplayGrand"><?php echo esc_html( $currency ); ?>0.00</strong>
+					<strong id="poDisplayGrand" style="font-family: monospace;"><?php echo esc_html( $currency ); ?>0.00</strong>
 				</div>
 				<input type="hidden" name="subtotal" id="poInputSubtotal" value="0.00">
 			</div>
 		</div>
 
 		<div class="vpdl-po-submit-row">
-			<a href="<?php echo esc_url( add_query_arg( 'sub', 'list', $base_url ) ); ?>" class="vpdl-po-btn-discard">
+			<a href="<?php echo esc_url( add_query_arg( 'sub', 'list', $base_url ) ); ?>" class="vpdl-po-btn-discard" style="text-decoration: none;">
 				<?php esc_html_e( 'Discard', 'vpdl-management' ); ?>
 			</a>
 			<button type="submit" class="vpdl-po-btn-submit">

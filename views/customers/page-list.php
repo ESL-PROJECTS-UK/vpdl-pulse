@@ -4,21 +4,45 @@
  * File: views/customers/page-list.php
  *
  * @package VPDLManagement
- * @version 1.1.0
+ * @version 1.3.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! current_user_can( 'vpdl_manage_customers' ) && ! current_user_can( 'manage_options' ) ) {
+	wp_die( esc_html__( 'Unauthorized access.', 'vpdl-management' ), 403 );
+}
+
+global $wpdb;
+
+$t_cust   = isset( $t_cust ) ? $t_cust : $wpdb->prefix . 'vpdl_customers';
+$t_inq    = isset( $t_inq ) ? $t_inq : $wpdb->prefix . 'vpdl_inquiries';
+$t_inv    = isset( $t_inv ) ? $t_inv : $wpdb->prefix . 'vpdl_invoices';
+$currency = isset( $currency ) ? (string) $currency : (string) get_option( 'vpdl_currency', '£' );
+$base_url = isset( $base_url ) ? (string) $base_url : admin_url( 'admin.php?page=vpdl&view=customers' );
+$is_admin = current_user_can( 'manage_options' );
+
 // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 $customers = $wpdb->get_results(
-	"SELECT c.*, 
-            (SELECT COUNT(id) FROM {$t_inq} WHERE customer_id = c.id) AS total_inquiries,
-            (SELECT COALESCE(SUM(grand_total), 0.00) FROM {$t_inv} WHERE customer_id = c.id AND payment_status != 'Cancelled') AS total_billed
-     FROM {$t_cust} c 
-     ORDER BY c.id DESC 
-     LIMIT 200"
+	"SELECT c.*,
+			COALESCE(inq_agg.total_inquiries, 0) AS total_inquiries,
+			COALESCE(inv_agg.total_billed, 0.00) AS total_billed
+	 FROM {$t_cust} c
+	 LEFT JOIN (
+		 SELECT customer_id, COUNT(id) AS total_inquiries
+		 FROM {$t_inq}
+		 GROUP BY customer_id
+	 ) inq_agg ON inq_agg.customer_id = c.id
+	 LEFT JOIN (
+		 SELECT customer_id, COALESCE(SUM(grand_total), 0.00) AS total_billed
+		 FROM {$t_inv}
+		 WHERE payment_status != 'Cancelled'
+		 GROUP BY customer_id
+	 ) inv_agg ON inv_agg.customer_id = c.id
+	 ORDER BY c.id DESC
+	 LIMIT 200"
 );
 // phpcs:enable
 
@@ -36,7 +60,7 @@ if ( is_array( $customers ) ) {
 		$inq_cnt    = (int) ( $cust->total_inquiries ?? 0 );
 		$billed_amt = (float) ( $cust->total_billed ?? 0.00 );
 
-		$dedup_key = strtolower( trim( $c_email ) !== '' ? $c_email : $c_name );
+		$dedup_key = strtolower( '' !== trim( $c_email ) ? trim( $c_email ) : trim( $c_name ) );
 		if ( '' !== $dedup_key ) {
 			$seen_keys[ $dedup_key ] = true;
 		}
@@ -57,7 +81,7 @@ if ( is_array( $customers ) ) {
 	}
 }
 
-// Pull client info from theme (/wp-json/planning/v1/theme-data) if helper exists.
+// Pull client info from theme subdomain (/wp-json/planning/v1/theme-data) if helper exists.
 if ( function_exists( 'vpdl_fetch_data_from_theme' ) ) {
 	$theme_payload = vpdl_fetch_data_from_theme( '', false, 100 );
 	if ( ! is_wp_error( $theme_payload ) && is_array( $theme_payload ) ) {
@@ -89,7 +113,7 @@ if ( function_exists( 'vpdl_fetch_data_from_theme' ) ) {
 					|| isset( $meta['customer_name'] );
 
 				if ( $is_client_record ) {
-					$raw_name = $meta['client_name'] ?? ( $meta['customer_name'] ?? ( $item['title'] ?? '' ) );
+					$raw_name           = $meta['client_name'] ?? ( $meta['customer_name'] ?? ( $item['title'] ?? '' ) );
 					$theme_candidates[] = array(
 						'id'        => $item['id'] ?? 0,
 						'name'      => is_scalar( $raw_name ) ? (string) $raw_name : '',
@@ -136,11 +160,45 @@ if ( function_exists( 'vpdl_fetch_data_from_theme' ) ) {
 }
 ?>
 
-<div class="vpdl-cust-card vpdl-cust-table-wrap">
+<style>
+	.vpdl-cust-table-wrap {
+		border-top: 3px solid #D71920;
+	}
+	.vpdl-cust-pill-theme {
+		background: rgba(92, 77, 140, 0.12) !important;
+		color: #5C4D8C !important;
+		border: 1px solid rgba(92, 77, 140, 0.25);
+	}
+	.vpdl-cust-postcode-badge {
+		background: rgba(84, 130, 185, 0.12) !important;
+		color: #5482B9 !important;
+		border: 1px solid rgba(84, 130, 185, 0.28);
+	}
+	.vpdl-cust-billed-val {
+		color: #5482B9 !important;
+		font-weight: 800;
+	}
+	.vpdl-cust-action-btn.vpdl-btn-delete {
+		color: #D71920 !important;
+		border-color: rgba(215, 25, 32, 0.28) !important;
+	}
+	.vpdl-cust-action-btn.vpdl-btn-delete:hover {
+		background: #D71920 !important;
+		color: #ffffff !important;
+	}
+</style>
+
+<div class="vpdl-cust-card vpdl-cust-table-wrap" id="vpdlCustomersListCard">
 	<div class="vpdl-cust-search-row vpdl-no-print">
 		<input type="text" id="vpdlCustomerSearch" placeholder="<?php esc_attr_e( 'Search clients by name, phone, email, postcode, or council...', 'vpdl-management' ); ?>" class="vpdl-cust-search-input">
 		<span id="vpdlCustomerCountDisplay" class="vpdl-cust-count-display">
-			<?php printf( esc_html__( 'Showing %d clients', 'vpdl-management' ), absint( count( $rows ) ) ); ?>
+			<?php
+			printf(
+				/* translators: %d: number of clients displayed */
+				esc_html__( 'Showing %d clients', 'vpdl-management' ),
+				absint( count( $rows ) )
+			);
+			?>
 		</span>
 	</div>
 
@@ -181,7 +239,7 @@ if ( function_exists( 'vpdl_fetch_data_from_theme' ) ) {
 								<strong class="vpdl-cust-name-title"><?php echo esc_html( $c_name ); ?></strong>
 								<span class="vpdl-cust-pill vpdl-pill-type"><?php echo esc_html( $c_type ); ?></span>
 								<?php if ( $is_theme_row ) : ?>
-									<span class="vpdl-cust-pill" style="opacity:0.8;"><?php esc_html_e( 'From Theme', 'vpdl-management' ); ?></span>
+									<span class="vpdl-cust-pill vpdl-cust-pill-theme"><?php esc_html_e( 'From Theme', 'vpdl-management' ); ?></span>
 								<?php endif; ?>
 							</td>
 							<td>
@@ -205,7 +263,13 @@ if ( function_exists( 'vpdl_fetch_data_from_theme' ) ) {
 									<span class="vpdl-cust-muted-dash"><?php esc_html_e( 'Synced from Theme', 'vpdl-management' ); ?></span>
 								<?php else : ?>
 									<div class="vpdl-cust-stat-line">
-										<?php printf( esc_html__( 'Inquiries: %d', 'vpdl-management' ), absint( $inq_cnt ) ); ?>
+										<?php
+										printf(
+											/* translators: %d: total inquiries count */
+											esc_html__( 'Inquiries: %d', 'vpdl-management' ),
+											absint( $inq_cnt )
+										);
+										?>
 									</div>
 									<div class="vpdl-cust-billed-val">
 										<?php echo esc_html( $currency . ' ' . number_format( $billed_amt, 2 ) ); ?>

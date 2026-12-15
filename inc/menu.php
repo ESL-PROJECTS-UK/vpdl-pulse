@@ -4,7 +4,7 @@
  * File: inc/menu.php
  *
  * @package VPDLManagement
- * @version 1.2.0
+ * @version 1.3.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 add_action( 'admin_menu', 'vpdl_register_menu' );
 function vpdl_register_menu() {
 	$menu_svg = 'data:image/svg+xml;base64,' . base64_encode(
-		'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#a7aaad" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4"/><path d="M10 10h4"/><path d="M10 14h4"/><path d="M10 18h4"/></svg>'
+		'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#a7aaad" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v11a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1V10z"/></svg>'
 	);
 
 	add_menu_page(
@@ -30,6 +30,8 @@ function vpdl_register_menu() {
 
 /**
  * Render the main VPDL Application Layout Shell & View Router.
+ *
+ * @return void
  */
 function vpdl_render_application() {
 	if ( ! current_user_can( 'vpdl_access_terminal' ) && ! current_user_can( 'manage_options' ) ) {
@@ -99,7 +101,11 @@ function vpdl_render_application() {
 		'err_no_email'       => array( 'msg' => __( 'Recipient email is missing or invalid. Enter a valid email address first.', 'vpdl-management' ), 'type' => 'error' ),
 		'err_email_failed'   => array(
 			'msg'  => ! empty( $mail_fail_text )
-				? sprintf( __( 'Email delivery failed: %s', 'vpdl-management' ), $mail_fail_text )
+				? sprintf(
+					/* translators: %s: mail failure detail */
+					__( 'Email delivery failed: %s', 'vpdl-management' ),
+					$mail_fail_text
+				)
 				: __( 'Email delivery failed. Check server mail/SMTP configuration and try again.', 'vpdl-management' ),
 			'type' => 'error',
 		),
@@ -134,22 +140,28 @@ function vpdl_render_application() {
 	$views_with_local_alerts = array( 'accounts', 'bsm', 'customers', 'invoices', 'pdm', 'pmc', 'sdm', 'services', 'schemes', 'suppliers', 'team' );
 	$show_global_flash       = isset( $flash_map[ $msg_code ] ) && ! in_array( $current_view, $views_with_local_alerts, true );
 
-	$b_name = (string) get_option( 'vpdl_business_name', 'VOLUME PLANNING AND DEVELOPMENTS LIMITED' );
+	$b_name   = (string) get_option( 'vpdl_business_name', 'VOLUME PLANNING AND DEVELOPMENTS LIMITED' );
+	$logo_url = vpdl_get_company_logo_url();
 	?>
-	<div class="vpdl-shell" id="vpdlAppShell" data-theme="light">
+	<div class="vpdl-shell vpdl-terminal-shell" id="vpdlAppShell" data-theme="light">
 		<style>
 			:root, [data-theme="light"] {
+				--vpdl-brand-red: #D71920;
+				--vpdl-brand-red-hover: #B01218;
+				--vpdl-brand-purple: #5C4D8C;
+				--vpdl-brand-blue: #5482B9;
+				--vpdl-brand-black: #0B0B0D;
 				--vpdl-sidebar-bg: #ffffff;
 				--vpdl-sidebar-border: #e2e8f0;
-				--vpdl-sidebar-brand-text: #0f172a;
+				--vpdl-sidebar-brand-text: #0B0B0D;
 				--vpdl-sidebar-text: #475569;
-				--vpdl-sidebar-text-hover: #0284c7;
+				--vpdl-sidebar-text-hover: #D71920;
 				--vpdl-sidebar-text-muted: #94a3b8;
-				--vpdl-sidebar-hover-bg: #f8fafc;
-				--vpdl-sidebar-active-bg: #f0f9ff;
-				--vpdl-sidebar-active-text: #0284c7;
+				--vpdl-sidebar-hover-bg: #fef2f2;
+				--vpdl-sidebar-active-bg: #fef2f2;
+				--vpdl-sidebar-active-text: #D71920;
 				--vpdl-sidebar-user-card: #f8fafc;
-				--vpdl-sidebar-user-name: #0f172a;
+				--vpdl-sidebar-user-name: #0B0B0D;
 				--vpdl-theme-btn-bg: #f1f5f9;
 				--vpdl-theme-btn-active: #ffffff;
 				--vpdl-theme-btn-shadow: 0 1px 3px rgba(0,0,0,0.1);
@@ -157,41 +169,46 @@ function vpdl_render_application() {
 				--vpdl-topbar-bg: #ffffff;
 				--vpdl-card-bg: #ffffff;
 				--vpdl-border-color: #e2e8f0;
-				--vpdl-text-main: #0f172a;
+				--vpdl-text-main: #0B0B0D;
 				--vpdl-text-muted: #64748b;
-				--vpdl-accent: #0284c7;
-				--vpdl-accent-hover: #0369a1;
+				--vpdl-accent: #D71920;
+				--vpdl-accent-hover: #B01218;
 				--vpdl-input-bg: #ffffff;
 				--vpdl-input-border: #cbd5e1;
-				--vpdl-shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.04);
+				--vpdl-shadow-sm: 0 1px 3px 0 rgba(11, 11, 13, 0.05);
 			}
 
 			[data-theme="dark"] {
-				--vpdl-sidebar-bg: #0b0f19;
-				--vpdl-sidebar-border: #1f2937;
+				--vpdl-brand-red: #EF4444;
+				--vpdl-brand-red-hover: #D71920;
+				--vpdl-brand-purple: #8B7CC8;
+				--vpdl-brand-blue: #7BA3D6;
+				--vpdl-brand-black: #0B0B0D;
+				--vpdl-sidebar-bg: #0b0e14;
+				--vpdl-sidebar-border: #1e2433;
 				--vpdl-sidebar-brand-text: #f9fafb;
 				--vpdl-sidebar-text: #9ca3af;
-				--vpdl-sidebar-text-hover: #38bdf8;
+				--vpdl-sidebar-text-hover: #f87171;
 				--vpdl-sidebar-text-muted: #6b7280;
-				--vpdl-sidebar-hover-bg: rgba(255, 255, 255, 0.04);
-				--vpdl-sidebar-active-bg: rgba(56, 189, 248, 0.12);
-				--vpdl-sidebar-active-text: #38bdf8;
+				--vpdl-sidebar-hover-bg: rgba(215, 25, 32, 0.10);
+				--vpdl-sidebar-active-bg: rgba(215, 25, 32, 0.16);
+				--vpdl-sidebar-active-text: #f87171;
 				--vpdl-sidebar-user-card: rgba(255, 255, 255, 0.03);
 				--vpdl-sidebar-user-name: #f9fafb;
 				--vpdl-theme-btn-bg: rgba(0, 0, 0, 0.35);
-				--vpdl-theme-btn-active: #1f2937;
-				--vpdl-theme-btn-shadow: 0 1px 2px rgba(0,0,0,0.3);
-				--vpdl-canvas-bg: #070a12;
-				--vpdl-topbar-bg: #0b0f19;
-				--vpdl-card-bg: #0f172a;
-				--vpdl-border-color: #1f2937;
+				--vpdl-theme-btn-active: #1a2030;
+				--vpdl-theme-btn-shadow: 0 1px 2px rgba(0,0,0,0.35);
+				--vpdl-canvas-bg: #07090e;
+				--vpdl-topbar-bg: #0b0e14;
+				--vpdl-card-bg: #111622;
+				--vpdl-border-color: #1e2433;
 				--vpdl-text-main: #f9fafb;
 				--vpdl-text-muted: #9ca3af;
-				--vpdl-accent: #38bdf8;
-				--vpdl-accent-hover: #0284c7;
-				--vpdl-input-bg: #111827;
-				--vpdl-input-border: #374151;
-				--vpdl-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.2);
+				--vpdl-accent: #EF4444;
+				--vpdl-accent-hover: #D71920;
+				--vpdl-input-bg: #161c2a;
+				--vpdl-input-border: #2d3548;
+				--vpdl-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.25);
 			}
 
 			html.wp-toolbar, body.toplevel_page_vpdl {
@@ -234,12 +251,29 @@ function vpdl_render_application() {
 
 			.vpdl-nav-scroll-wrap {
 				scrollbar-width: thin;
-				scrollbar-color: rgba(148, 163, 184, 0.2) transparent;
+				scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
 			}
 			.vpdl-nav-scroll-wrap::-webkit-scrollbar { width: 4px; }
 			.vpdl-nav-scroll-wrap::-webkit-scrollbar-thumb {
-				background: rgba(148, 163, 184, 0.2);
+				background: rgba(148, 163, 184, 0.25);
 				border-radius: 4px;
+			}
+
+			.vpdl-brand-logo-box {
+				background: #ffffff;
+				border: 1px solid #e2e8f0;
+				border-radius: 10px;
+				padding: 8px 12px;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+			}
+			.vpdl-brand-logo-box img {
+				max-height: 44px;
+				width: auto;
+				max-width: 100%;
+				object-fit: contain;
+				display: block;
 			}
 
 			.vpdl-nav-item a {
@@ -252,6 +286,7 @@ function vpdl_render_application() {
 				border-radius: 8px;
 				font-size: 13.5px;
 				font-weight: 500;
+				border-left: 3px solid transparent;
 				transition: all 0.15s ease;
 			}
 
@@ -262,6 +297,7 @@ function vpdl_render_application() {
 			.vpdl-nav-item.vpdl-active a {
 				background: var(--vpdl-sidebar-active-bg) !important;
 				color: var(--vpdl-sidebar-active-text) !important;
+				border-left-color: var(--vpdl-brand-red) !important;
 				font-weight: 700;
 			}
 
@@ -283,7 +319,7 @@ function vpdl_render_application() {
 			}
 			.vpdl-theme-btn.vpdl-theme-active {
 				background: var(--vpdl-theme-btn-active) !important;
-				color: var(--vpdl-accent) !important;
+				color: var(--vpdl-brand-red) !important;
 				box-shadow: var(--vpdl-theme-btn-shadow);
 			}
 
@@ -307,8 +343,8 @@ function vpdl_render_application() {
 
 			.vpdl-shell input:focus, .vpdl-shell select:focus, .vpdl-shell textarea:focus {
 				outline: none !important;
-				border-color: var(--vpdl-accent) !important;
-				box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15) !important;
+				border-color: var(--vpdl-brand-red) !important;
+				box-shadow: 0 0 0 3px rgba(215, 25, 32, 0.14) !important;
 			}
 
 			.vpdl-main-scroll {
@@ -327,7 +363,7 @@ function vpdl_render_application() {
 					overflow: visible !important;
 					position: static !important;
 					background: #ffffff !important;
-					color: #0f172a !important;
+					color: #0B0B0D !important;
 				}
 				.vpdl-aside, .vpdl-canvas > header, .vpdl-no-print {
 					display: none !important;
@@ -343,17 +379,17 @@ function vpdl_render_application() {
 			}
 		</style>
 
-		<aside class="vpdl-aside" style="width: 270px; min-width: 270px; height: 100vh; max-height: 100vh; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; box-sizing: border-box; padding: 20px 14px; background: var(--vpdl-sidebar-bg); border-right: 1px solid var(--vpdl-sidebar-border); color: var(--vpdl-sidebar-text); z-index: 20; transition: background 0.15s ease, border-color 0.15s ease;">
+		<aside class="vpdl-aside" id="vpdlSidebarAside" style="width: 270px; min-width: 270px; height: 100vh; max-height: 100vh; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; box-sizing: border-box; padding: 20px 14px; background: var(--vpdl-sidebar-bg); border-right: 1px solid var(--vpdl-sidebar-border); color: var(--vpdl-sidebar-text); z-index: 20; transition: background 0.15s ease, border-color 0.15s ease;">
 			<div class="vpdl-nav-scroll-wrap" style="flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; min-height: 0; padding-right: 4px; margin-bottom: 12px;">
-				<div class="vpdl-brand" style="display: flex; align-items: center; gap: 12px; padding: 6px 8px 18px 8px; border-bottom: 1px solid var(--vpdl-sidebar-border); margin-bottom: 16px;">
-					<div style="width: 36px; height: 36px; border-radius: 8px; background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; font-size: 15px;">
-						V
-					</div>
-					<div>
-						<div style="font-size: 14.5px; font-weight: 800; color: var(--vpdl-sidebar-brand-text); letter-spacing: 0.2px;">VPDL LIMITED</div>
-						<div style="font-size: 10px; color: var(--vpdl-sidebar-text-muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; margin-top: 2px;">
+				<div class="vpdl-brand" id="vpdlSidebarBrand" style="display: flex; flex-direction: column; gap: 10px; padding: 4px 6px 16px 6px; border-bottom: 1px solid var(--vpdl-sidebar-border); margin-bottom: 16px;">
+					<a href="<?php echo esc_url( add_query_arg( 'view', 'dashboard', $base_url ) ); ?>" class="vpdl-brand-logo-box" style="text-decoration: none;">
+						<img src="<?php echo esc_url( $logo_url ); ?>" alt="<?php echo esc_attr( $b_name ); ?>">
+					</a>
+					<div style="display: flex; align-items: center; justify-content: space-between; padding: 0 2px;">
+						<span style="font-size: 10.5px; font-weight: 800; color: var(--vpdl-sidebar-brand-text); letter-spacing: 0.4px;">VPDL CRM OS</span>
+						<span style="font-size: 10px; color: #5C4D8C; background: rgba(92, 77, 140, 0.12); padding: 2px 8px; border-radius: 999px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;">
 							<?php echo $is_admin ? esc_html__( 'Director Portal', 'vpdl-management' ) : esc_html__( 'Specialist Terminal', 'vpdl-management' ); ?>
-						</div>
+						</span>
 					</div>
 				</div>
 
@@ -508,7 +544,7 @@ function vpdl_render_application() {
 
 				<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px; border-radius: 8px; background: var(--vpdl-sidebar-user-card); border: 1px solid var(--vpdl-sidebar-border);">
 					<div style="display: flex; align-items: center; gap: 10px; overflow: hidden;">
-						<div style="width: 32px; height: 32px; border-radius: 6px; background: #0284c7; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; color: #fff;">
+						<div style="width: 32px; height: 32px; border-radius: 6px; background: #D71920; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; color: #fff;">
 							<?php echo esc_html( strtoupper( substr( wp_get_current_user()->display_name, 0, 1 ) ) ); ?>
 						</div>
 						<div style="overflow: hidden;">
@@ -520,25 +556,25 @@ function vpdl_render_application() {
 							</div>
 						</div>
 					</div>
-					<a href="<?php echo esc_url( wp_logout_url( admin_url( 'index.php' ) ) ); ?>" title="<?php esc_attr_e( 'Logout', 'vpdl-management' ); ?>" style="color: #ef4444; display: flex; align-items: center; justify-content: center; padding: 6px; border-radius: 6px; text-decoration: none;">
+					<a href="<?php echo esc_url( wp_logout_url( admin_url( 'index.php' ) ) ); ?>" title="<?php esc_attr_e( 'Logout', 'vpdl-management' ); ?>" style="color: #D71920; display: flex; align-items: center; justify-content: center; padding: 6px; border-radius: 6px; text-decoration: none;">
 						<?php echo vpdl_get_svg( 'logout', '', 16 ); ?>
 					</a>
 				</div>
 			</div>
 		</aside>
 
-		<main class="vpdl-canvas" style="flex: 1; min-width: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: var(--vpdl-canvas-bg); color: var(--vpdl-text-main); box-sizing: border-box; transition: background 0.15s ease;">
-			<header style="height: 64px; min-height: 64px; background: var(--vpdl-topbar-bg); border-bottom: 1px solid var(--vpdl-border-color); display: flex; align-items: center; justify-content: space-between; padding: 0 32px; box-sizing: border-box; z-index: 10; transition: background 0.15s ease, border-color 0.15s ease;">
+		<main class="vpdl-canvas" id="vpdlMainCanvas" style="flex: 1; min-width: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: var(--vpdl-canvas-bg); color: var(--vpdl-text-main); box-sizing: border-box; transition: background 0.15s ease;">
+			<header style="height: 64px; min-height: 64px; background: var(--vpdl-topbar-bg); border-bottom: 1px solid var(--vpdl-border-color); border-top: 3px solid #D71920; display: flex; align-items: center; justify-content: space-between; padding: 0 32px; box-sizing: border-box; z-index: 10; transition: background 0.15s ease, border-color 0.15s ease;">
 				<div style="display: flex; align-items: center; gap: 12px;">
 					<h1 style="margin: 0; font-size: 17px; font-weight: 700; color: var(--vpdl-text-main);"><?php echo esc_html( $b_name ); ?></h1>
-					<span style="display: inline-block; width: 4px; height: 4px; border-radius: 50%; background: var(--vpdl-text-muted);"></span>
-					<span style="font-size: 13px; color: var(--vpdl-text-muted); font-weight: 500;">
+					<span style="display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: #5C4D8C;"></span>
+					<span style="font-size: 13px; color: #5482B9; font-weight: 600;">
 						<?php echo esc_html( ucwords( str_replace( '-', ' ', $current_view ) ) ); ?>
 					</span>
 				</div>
 				<div style="display: flex; align-items: center; gap: 14px;">
 					<div style="font-size: 12.5px; font-weight: 600; color: var(--vpdl-text-muted); display: flex; align-items: center; gap: 6px;">
-						<span style="width: 7px; height: 7px; border-radius: 50%; background: #10b981;"></span>
+						<span style="width: 7px; height: 7px; border-radius: 50%; background: #D71920;"></span>
 						<?php echo esc_html( current_time( 'D, M j, Y' ) ); ?>
 					</div>
 				</div>

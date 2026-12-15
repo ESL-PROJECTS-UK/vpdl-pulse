@@ -4,11 +4,15 @@
  * File: views/quotes/page-view.php
  *
  * @package VPDLManagement
- * @version 1.4.1
+ * @version 1.4.3
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
+}
+
+if ( ! current_user_can( 'vpdl_access_terminal' ) && ! current_user_can( 'vpdl_create_quotes' ) && ! current_user_can( 'manage_options' ) ) {
+	wp_die( esc_html__( 'Unauthorized access.', 'vpdl-management' ), 403 );
 }
 
 global $wpdb;
@@ -17,31 +21,41 @@ if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
 }
 
 if ( ! is_object( $wpdb ) ) {
-	echo '<div class="vpdl-q-card" style="padding: 24px;"><p style="margin:0; color:#b91c1c; font-weight:600;">' . esc_html__( 'Database connection is unavailable.', 'vpdl-management' ) . '</p></div>';
+	echo '<div class="vpdl-q-card" style="padding: 24px; border-top: 4px solid #D71920;"><p style="margin:0; color:#D71920; font-weight:700;">' . esc_html__( 'Database connection is unavailable.', 'vpdl-management' ) . '</p></div>';
 	return;
 }
 
 $t_quotes       = ! empty( $t_quotes ) ? (string) $t_quotes : $wpdb->prefix . 'vpdl_quotations';
 $t_cust         = ! empty( $t_cust ) ? (string) $t_cust : $wpdb->prefix . 'vpdl_customers';
 $business_name  = ! empty( $business_name ) ? (string) $business_name : (string) get_option( 'vpdl_business_name', 'VOLUME PLANNING AND DEVELOPMENTS LIMITED' );
-$company_tag    = (string) get_option( 'vpdl_company_tag', 'Civil, Structural & Architectural Engineering Consultancy' );
-$reg_no         = ! empty( $reg_no ) ? (string) $reg_no : (string) get_option( 'vpdl_reg_no', '' );
+$company_tag    = (string) get_option( 'vpdl_company_tag', 'VPDL Offers Project Management, Civil and Structural Engineering, Planning and Survey Services' );
+$reg_no         = ! empty( $reg_no ) ? (string) $reg_no : (string) get_option( 'vpdl_reg_no', '08456916' );
 $vat_number     = ! empty( $vat_number ) ? (string) $vat_number : (string) get_option( 'vpdl_vat_number', '' );
-$b_address      = (string) get_option( 'vpdl_address', '' );
-$b_phone        = (string) get_option( 'vpdl_phone', '' );
-$b_email        = (string) get_option( 'vpdl_email', get_option( 'admin_email' ) );
+$b_address      = (string) get_option( 'vpdl_address', 'VPDL - Welsh ICE Ty Merlin, Caerphilly Business Park, Van Rd, Caerphilly CF83 3GS' );
+$b_phone        = (string) get_option( 'vpdl_phone', '+447806990035' );
+$b_email        = (string) get_option( 'vpdl_email', 'vpdl.uk@gmail.com' );
 $quote_validity = absint( get_option( 'vpdl_quote_validity', 30 ) );
-$quote_terms    = (string) get_option( 'vpdl_quote_terms', 'This quotation is valid for 30 days from the date of issue. All architectural and structural engineering works are carried out in accordance with UK Building Regulations.' );
+$quote_terms    = (string) get_option(
+	'vpdl_quote_terms',
+	"No separate VAT is charged to the client; VAT allowance is included strictly so the client can budget the total price.\n1. Unless noted otherwise in the Agreement payment of interim invoices, if any, and of the final invoice is due on the date of invoice.\n2. The Client agrees to issue any notice to withhold payment no later than date of invoice plus 14 days.\n3. Interest, at the rate of 15% over the base rate of Lloyds TSB Bank plc shall be added to all amounts remaining unpaid after the final date for payment.\n4. Unless payment is not received in full as per contract further action may will be instigated, the solicitors will be instructed for debts recovery.\n5. A reminder letter carries a charge of £70"
+);
 
-$logo_url = (string) get_option( 'vpdl_logo_url', '' );
-if ( empty( $logo_url ) ) {
+$bank_account = (string) get_option( 'vpdl_bank_account', 'VOLUME PLANNING AND DEVELOPMENTS LIMITED' );
+$bank_name    = (string) get_option( 'vpdl_bank_name', 'National Westminster Bank Plc' );
+$bank_acc_no  = (string) get_option( 'vpdl_bank_account_no', '10214623' );
+$bank_sort    = (string) get_option( 'vpdl_bank_sort_code', '60-20-12' );
+$payment_url  = (string) get_option( 'vpdl_payment_link', 'https://paymentrequest.natwestpayit.com/reusable-links/ba12c937-8e11-4b63-824c-52943fb0fd0e' );
+
+$logo_url = function_exists( 'vpdl_get_company_logo_url' ) ? vpdl_get_company_logo_url() : (string) get_option( 'vpdl_logo_url', '' );
+if ( '' === $logo_url ) {
 	$logo_url = 'https://pulse.vpdl.co.uk/wp-content/uploads/2026/12/logo.png';
 }
 
-$currency = ! empty( $currency ) ? (string) $currency : (string) get_option( 'vpdl_currency', '£' );
-$is_admin = isset( $is_admin ) ? (bool) $is_admin : current_user_can( 'manage_options' );
-$quote_id = isset( $_GET['quote_id'] ) ? absint( $_GET['quote_id'] ) : 0;
-$list_url = add_query_arg(
+$currency         = ! empty( $currency ) ? (string) $currency : (string) get_option( 'vpdl_currency', '£' );
+$is_admin         = isset( $is_admin ) ? (bool) $is_admin : current_user_can( 'manage_options' );
+$can_create_quote = $is_admin || current_user_can( 'vpdl_create_quotes' );
+$quote_id         = isset( $_GET['quote_id'] ) ? absint( $_GET['quote_id'] ) : 0;
+$list_url         = add_query_arg(
 	array(
 		'page'    => 'vpdl',
 		'view'    => 'quotes',
@@ -55,9 +69,9 @@ $list_url = add_query_arg(
 $quote_row = $quote_id > 0 ? $wpdb->get_row(
 	$wpdb->prepare(
 		"SELECT q.*, c.name AS customer_name, c.phone AS customer_phone, c.email AS customer_email, c.site_address, c.postcode, c.council_name
-         FROM {$t_quotes} q
-         LEFT JOIN {$t_cust} c ON q.customer_id = c.id
-         WHERE q.id = %d",
+		 FROM {$t_quotes} q
+		 LEFT JOIN {$t_cust} c ON q.customer_id = c.id
+		 WHERE q.id = %d",
 		$quote_id
 	)
 ) : null;
@@ -65,11 +79,11 @@ $quote_row = $quote_id > 0 ? $wpdb->get_row(
 
 if ( ! $quote_row ) :
 	?>
-	<div class="vpdl-q-card" style="padding: 32px; text-align: center;">
+	<div class="vpdl-q-card" style="padding: 32px; text-align: center; border-top: 4px solid #D71920;">
 		<p style="color: var(--vpdl-text-muted); margin: 0 0 16px 0; font-size: 14px;">
 			<?php esc_html_e( 'Requested quotation was not found.', 'vpdl-management' ); ?>
 		</p>
-		<a href="<?php echo esc_url( $list_url ); ?>" class="vpdl-q-btn vpdl-q-btn-primary-soft">
+		<a href="<?php echo esc_url( $list_url ); ?>" class="vpdl-q-btn vpdl-q-btn-primary-soft" style="text-decoration: none;">
 			<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'arrow_left', '', 14 ) : ''; ?>
 			<span><?php esc_html_e( 'Back to Quotations', 'vpdl-management' ); ?></span>
 		</a>
@@ -94,7 +108,8 @@ if ( in_array( $st_lower, array( 'accepted', 'converted', 'invoiced' ), true ) )
 $client_name  = ! empty( $quote_row->customer_name ) ? (string) $quote_row->customer_name : __( 'Unknown Client', 'vpdl-management' );
 $client_email = ! empty( $quote_row->customer_email ) ? sanitize_email( (string) $quote_row->customer_email ) : '';
 $issue_date   = ! empty( $quote_row->created_at ) ? substr( (string) $quote_row->created_at, 0, 10 ) : current_time( 'Y-m-d' );
-$valid_until  = gmdate( 'Y-m-d', strtotime( '+' . max( 1, $quote_validity ) . ' days', strtotime( $issue_date ) ) );
+$issue_ts     = strtotime( $issue_date ) ?: time();
+$valid_until  = gmdate( 'Y-m-d', strtotime( '+' . max( 1, $quote_validity ) . ' days', $issue_ts ) );
 $public_url   = ! empty( $quote_row->access_token ) ? home_url( '?vpdl_view=quote&token=' . rawurlencode( (string) $quote_row->access_token ) ) : '';
 
 $edit_url    = add_query_arg(
@@ -143,10 +158,10 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 	$wa_text     = '*' . $business_name . "*\n"
 		. 'Quotation: *' . $quote_num . "*\n"
 		. 'Dear ' . $client_name . ",\n"
-		. '*Total Estimate: ' . $currency . $grand_total . "*\n"
+		. '*Total Budget Estimate: ' . $currency . $grand_total . "*\n"
 		. 'View full quote: ' . $public_url;
 	$digits      = ! empty( $quote_row->customer_phone ) ? preg_replace( '/[^0-9]/', '', (string) $quote_row->customer_phone ) : '';
-	if ( strlen( $digits ) === 11 && strpos( $digits, '07' ) === 0 ) {
+	if ( 11 === strlen( $digits ) && 0 === strpos( $digits, '07' ) ) {
 		$digits = '44' . substr( $digits, 1 );
 	}
 	$wa_url = ! empty( $digits )
@@ -161,6 +176,7 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 		margin: 0 auto;
 		background: var(--vpdl-card-bg);
 		border: 1px solid var(--vpdl-border-color);
+		border-top: 4px solid #D71920;
 		border-radius: 14px;
 		padding: 36px 40px;
 		box-shadow: var(--vpdl-shadow-sm);
@@ -182,7 +198,7 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 		align-items: flex-start;
 		gap: 20px;
 		padding-bottom: 22px;
-		border-bottom: 2px solid #0284c7;
+		border-bottom: 2px solid #D71920;
 		margin-bottom: 24px;
 	}
 	.vpdl-doc-brand-col {
@@ -228,7 +244,7 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 		font-size: 22px;
 		font-weight: 900;
 		letter-spacing: 0.8px;
-		color: #0284c7;
+		color: #D71920;
 		text-transform: uppercase;
 		margin: 0 0 8px 0;
 		line-height: 1.1;
@@ -260,19 +276,27 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 	}
 	.vpdl-doc-info-box {
 		border: 1px solid var(--vpdl-border-color);
+		border-top: 3px solid #5C4D8C;
 		border-radius: 10px;
 		padding: 15px 18px;
-		background: rgba(2, 132, 199, 0.025);
+		background: rgba(92, 77, 140, 0.025);
+	}
+	.vpdl-doc-info-box:nth-child(2) {
+		border-top-color: #5482B9;
+		background: rgba(84, 130, 185, 0.025);
 	}
 	.vpdl-doc-box-heading {
 		font-size: 10px;
 		font-weight: 800;
 		text-transform: uppercase;
 		letter-spacing: 0.7px;
-		color: #0284c7;
+		color: #5C4D8C;
 		margin-bottom: 8px;
 		border-bottom: 1px solid var(--vpdl-border-color);
 		padding-bottom: 5px;
+	}
+	.vpdl-doc-info-box:nth-child(2) .vpdl-doc-box-heading {
+		color: #5482B9;
 	}
 	.vpdl-doc-client-name {
 		font-size: 14.5px;
@@ -292,7 +316,7 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 		font-size: 12.5px;
 	}
 	.vpdl-doc-line-table thead th {
-		background: #0f172a;
+		background: #0B0B0D;
 		color: #ffffff;
 		font-size: 10.5px;
 		font-weight: 700;
@@ -326,8 +350,15 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 		border-radius: 8px;
 		border: 1px dashed var(--vpdl-border-color);
 	}
+	.vpdl-doc-bank-box {
+		margin-top: 10px;
+		padding-top: 10px;
+		border-top: 1px solid var(--vpdl-border-color);
+		font-size: 11px;
+		line-height: 1.55;
+	}
 	.vpdl-doc-totals-card {
-		flex: 0 0 275px;
+		flex: 0 0 285px;
 		border: 1px solid var(--vpdl-border-color);
 		border-radius: 8px;
 		overflow: hidden;
@@ -348,7 +379,8 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 		justify-content: space-between;
 		align-items: center;
 		padding: 12px 14px;
-		background: #0284c7;
+		background: #0B0B0D;
+		border-top: 3px solid #D71920;
 		color: #ffffff;
 		font-size: 14px;
 		font-weight: 800;
@@ -370,7 +402,6 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 			-webkit-print-color-adjust: exact !important;
 			print-color-adjust: exact !important;
 		}
-		/* Hide parent Quotes module navigation tabs when printing */
 		.vpdl-q-tab-nav,
 		.vpdl-q-header-card,
 		.vpdl-q-nav-bar,
@@ -386,7 +417,7 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 			padding: 4mm 6mm !important;
 			margin: 0 !important;
 			background: #ffffff !important;
-			color: #0f172a !important;
+			color: #0B0B0D !important;
 			box-sizing: border-box !important;
 		}
 		.vpdl-doc-top-banner {
@@ -403,9 +434,10 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 		}
 		.vpdl-doc-type-label {
 			font-size: 20px !important;
+			color: #D71920 !important;
 		}
 		.vpdl-doc-biz-title, .vpdl-doc-client-name {
-			color: #0f172a !important;
+			color: #0B0B0D !important;
 		}
 		.vpdl-doc-biz-tag, .vpdl-doc-biz-meta, .vpdl-doc-box-line, .vpdl-doc-terms-note {
 			color: #475569 !important;
@@ -413,10 +445,14 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 		.vpdl-doc-info-box {
 			background: #f8fafc !important;
 			border: 1px solid #cbd5e1 !important;
+			border-top: 3px solid #5C4D8C !important;
 			break-inside: avoid;
 		}
+		.vpdl-doc-info-box:nth-child(2) {
+			border-top-color: #5482B9 !important;
+		}
 		.vpdl-doc-line-table thead th {
-			background: #0f172a !important;
+			background: #0B0B0D !important;
 			color: #ffffff !important;
 		}
 		.vpdl-doc-line-table tbody td {
@@ -430,7 +466,8 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 			border: 1px solid #cbd5e1 !important;
 		}
 		.vpdl-doc-tot-grand {
-			background: #0284c7 !important;
+			background: #0B0B0D !important;
+			border-top: 3px solid #D71920 !important;
 			color: #ffffff !important;
 		}
 		.vpdl-doc-signoff {
@@ -454,36 +491,38 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 
 <!-- Screen Action Bar (Hidden in Print/PDF) -->
 <div class="vpdl-doc-actionbar vpdl-no-print">
-	<a href="<?php echo esc_url( $list_url ); ?>" class="vpdl-q-btn">
+	<a href="<?php echo esc_url( $list_url ); ?>" class="vpdl-q-btn" style="text-decoration: none;">
 		<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'arrow_left', '', 13 ) : ''; ?>
 		<span><?php esc_html_e( 'Back to Quotations', 'vpdl-management' ); ?></span>
 	</a>
 
 	<div class="vpdl-q-view-toolbar">
-		<?php if ( ! in_array( $st_lower, array( 'invoiced', 'converted' ), true ) ) : ?>
-			<a href="<?php echo esc_url( $convert_url ); ?>" class="vpdl-q-btn vpdl-q-btn-invoice">
+		<?php if ( $can_create_quote && ! in_array( $st_lower, array( 'invoiced', 'converted' ), true ) ) : ?>
+			<a href="<?php echo esc_url( $convert_url ); ?>" class="vpdl-q-btn vpdl-q-btn-invoice" style="background: #5482B9; color: #ffffff; border-color: #5482B9; text-decoration: none;">
 				<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'arrow_right', '', 13 ) : ''; ?>
 				<span><?php esc_html_e( 'Convert to Invoice', 'vpdl-management' ); ?></span>
 			</a>
 		<?php endif; ?>
 
-		<a href="<?php echo esc_url( $edit_url ); ?>" class="vpdl-q-btn">
-			<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'edit', '', 13 ) : ''; ?>
-			<span><?php esc_html_e( 'Edit', 'vpdl-management' ); ?></span>
-		</a>
+		<?php if ( $can_create_quote ) : ?>
+			<a href="<?php echo esc_url( $edit_url ); ?>" class="vpdl-q-btn" style="text-decoration: none;">
+				<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'edit', '', 13 ) : ''; ?>
+				<span><?php esc_html_e( 'Edit', 'vpdl-management' ); ?></span>
+			</a>
+		<?php endif; ?>
 
-		<button type="button" class="vpdl-q-btn vpdl-q-btn-wa" data-action="send-whatsapp" data-wa-url="<?php echo esc_url( $wa_url ); ?>">
+		<button type="button" class="vpdl-q-btn vpdl-q-btn-wa" data-action="send-whatsapp" data-wa-url="<?php echo esc_url( $wa_url ); ?>" style="cursor: pointer;">
 			<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'whatsapp', '', 13 ) : ''; ?>
 			<span><?php esc_html_e( 'WhatsApp', 'vpdl-management' ); ?></span>
 		</button>
 
-		<button type="button" class="vpdl-q-btn vpdl-q-btn-primary" data-action="print-window">
+		<button type="button" class="vpdl-q-btn vpdl-q-btn-primary" data-action="print-window" style="background: #D71920; color: #ffffff; border-color: #D71920; cursor: pointer;">
 			<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'printer', '', 13 ) : ''; ?>
 			<span><?php esc_html_e( 'Print / Save PDF', 'vpdl-management' ); ?></span>
 		</button>
 
 		<?php if ( $is_admin ) : ?>
-			<a href="<?php echo esc_url( $del_url ); ?>" class="vpdl-q-btn vpdl-q-btn-delete">
+			<a href="<?php echo esc_url( $del_url ); ?>" class="vpdl-q-btn vpdl-q-btn-delete" style="color: #D71920; border-color: rgba(215, 25, 32, 0.28); text-decoration: none;">
 				<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'trash', '', 13 ) : ''; ?>
 				<span><?php esc_html_e( 'Delete', 'vpdl-management' ); ?></span>
 			</a>
@@ -492,7 +531,7 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 </div>
 
 <!-- Print-Ready A4 Quotation Sheet -->
-<div class="vpdl-doc-sheet">
+<div class="vpdl-doc-sheet" id="vpdlQuotationDocumentSheet">
 	<!-- Document Header -->
 	<div class="vpdl-doc-top-banner">
 		<div class="vpdl-doc-brand-col">
@@ -510,7 +549,7 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 					<?php endif; ?>
 					<div>
 						<?php if ( ! empty( $b_phone ) ) : ?>
-							<span><?php esc_html_e( 'Tel:', 'vpdl-management' ); ?> <?php echo esc_html( $b_phone ); ?></span>
+							<span><?php esc_html_e( 'Tel/WhatsApp:', 'vpdl-management' ); ?> <?php echo esc_html( $b_phone ); ?></span>
 						<?php endif; ?>
 						<?php if ( ! empty( $b_email ) ) : ?>
 							<?php echo ! empty( $b_phone ) ? ' &bull; ' : ''; ?>
@@ -519,7 +558,7 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 					</div>
 					<div>
 						<?php if ( ! empty( $reg_no ) ) : ?>
-							<span><?php esc_html_e( 'Company Reg:', 'vpdl-management' ); ?> <strong><?php echo esc_html( $reg_no ); ?></strong></span>
+							<span><?php esc_html_e( 'Company Registered in England and Wales No.', 'vpdl-management' ); ?> <strong><?php echo esc_html( $reg_no ); ?></strong></span>
 						<?php endif; ?>
 						<?php if ( ! empty( $vat_number ) ) : ?>
 							<?php echo ! empty( $reg_no ) ? ' &bull; ' : ''; ?>
@@ -640,13 +679,25 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 		</table>
 	</div>
 
-	<!-- Terms & Financial Summary -->
+	<!-- Terms, Bank Remittance & Financial Summary -->
 	<div class="vpdl-doc-summary-wrap">
 		<div class="vpdl-doc-terms-note">
-			<div style="font-weight: 800; text-transform: uppercase; font-size: 10.5px; letter-spacing: 0.5px; margin-bottom: 4px; color: var(--vpdl-text-main);">
+			<div style="font-weight: 800; text-transform: uppercase; font-size: 10.5px; letter-spacing: 0.5px; margin-bottom: 4px; color: #5C4D8C;">
 				<?php esc_html_e( 'Terms & Conditions', 'vpdl-management' ); ?>
 			</div>
 			<div><?php echo nl2br( esc_html( $quote_terms ) ); ?></div>
+
+			<div class="vpdl-doc-bank-box">
+				<div style="font-weight: 800; color: #5482B9; text-transform: uppercase; margin-bottom: 3px;">
+					<?php esc_html_e( 'Please Remit To (Bank & Payment Details)', 'vpdl-management' ); ?>
+				</div>
+				<div><strong><?php esc_html_e( 'Name of the Account:', 'vpdl-management' ); ?></strong> <?php echo esc_html( $bank_account ); ?></div>
+				<div><strong><?php esc_html_e( 'Name of the Bank:', 'vpdl-management' ); ?></strong> <?php echo esc_html( $bank_name ); ?></div>
+				<div><strong><?php esc_html_e( 'Account No:', 'vpdl-management' ); ?></strong> <?php echo esc_html( $bank_acc_no ); ?> &bull; <strong><?php esc_html_e( 'Sort Code:', 'vpdl-management' ); ?></strong> <?php echo esc_html( $bank_sort ); ?></div>
+				<?php if ( ! empty( $payment_url ) ) : ?>
+					<div><strong><?php esc_html_e( 'Payment Link:', 'vpdl-management' ); ?></strong> <a href="<?php echo esc_url( $payment_url ); ?>" target="_blank" rel="noopener noreferrer" style="color: #5482B9; font-weight: 700;"><?php esc_html_e( 'CLICK HERE', 'vpdl-management' ); ?></a></div>
+				<?php endif; ?>
+			</div>
 		</div>
 
 		<div class="vpdl-doc-totals-card">
@@ -655,11 +706,11 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 				<span><?php echo esc_html( $currency . number_format( (float) $quote_row->subtotal, 2 ) ); ?></span>
 			</div>
 			<div class="vpdl-doc-tot-row">
-				<span><?php esc_html_e( 'VAT:', 'vpdl-management' ); ?></span>
+				<span><?php esc_html_e( 'VAT (Budget Estimate):', 'vpdl-management' ); ?></span>
 				<span><?php echo esc_html( $currency . number_format( (float) $quote_row->vat_amount, 2 ) ); ?></span>
 			</div>
 			<div class="vpdl-doc-tot-grand">
-				<span><?php esc_html_e( 'Total Estimate:', 'vpdl-management' ); ?></span>
+				<span><?php esc_html_e( 'Total Budget Estimate:', 'vpdl-management' ); ?></span>
 				<span><?php echo esc_html( $currency . number_format( (float) $quote_row->grand_total, 2 ) ); ?></span>
 			</div>
 		</div>
@@ -695,7 +746,7 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 				class="vpdl-q-mail-input"
 				style="min-width: 240px;"
 			>
-			<button type="submit" class="vpdl-q-btn vpdl-q-btn-mail">
+			<button type="submit" class="vpdl-q-btn vpdl-q-btn-mail" style="background: #0B0B0D; color: #ffffff; border-color: #0B0B0D; cursor: pointer;">
 				<?php esc_html_e( 'Dispatch Quotation Email', 'vpdl-management' ); ?>
 			</button>
 		</form>
@@ -703,7 +754,7 @@ if ( function_exists( 'vpdl_build_quote_whatsapp_url' ) ) {
 		<?php if ( ! empty( $public_url ) ) : ?>
 			<div class="vpdl-q-share-box">
 				<strong><?php esc_html_e( 'Client Share Link:', 'vpdl-management' ); ?></strong>
-				<a href="<?php echo esc_url( $public_url ); ?>" target="_blank" rel="noopener noreferrer" style="font-family: monospace; color: var(--vpdl-accent); word-break: break-all;">
+				<a href="<?php echo esc_url( $public_url ); ?>" target="_blank" rel="noopener noreferrer" style="font-family: monospace; color: #5482B9; word-break: break-all;">
 					<?php echo esc_html( $public_url ); ?>
 				</a>
 			</div>

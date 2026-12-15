@@ -4,12 +4,23 @@
  * File: views/bsm/page-tariff.php
  *
  * @package VPDLManagement
- * @version 1.0.0
+ * @version 1.3.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
+
+if ( ! current_user_can( 'vpdl_access_terminal' ) && ! current_user_can( 'manage_options' ) ) {
+	wp_die( esc_html__( 'Unauthorized access.', 'vpdl-management' ), 403 );
+}
+
+global $wpdb;
+
+$t_services = isset( $t_services ) ? $t_services : $wpdb->prefix . 'vpdl_services';
+$currency   = isset( $currency ) ? (string) $currency : (string) get_option( 'vpdl_currency', '£' );
+$base_url   = isset( $base_url ) ? (string) $base_url : admin_url( 'admin.php?page=vpdl&view=bsm' );
+$is_admin   = current_user_can( 'manage_options' ) || current_user_can( 'vpdl_manage_settings' );
 
 $tariff_page_url = add_query_arg( 'sub', 'tariff', $base_url );
 $edit_service_id = isset( $_GET['edit_service'] ) ? absint( $_GET['edit_service'] ) : 0;
@@ -26,44 +37,91 @@ if ( $is_admin && $edit_service_id > 0 ) {
 // phpcs:enable
 ?>
 
-<div style="display: flex; flex-direction: column; gap: 24px;">
+<style>
+	.vpdl-bsm-tariff-root .vpdl-bsm-tariff-form-card {
+		border-top: 4px solid #D71920 !important;
+	}
+	.vpdl-bsm-tariff-root .vpdl-bsm-tariff-list-card {
+		border-top: 3px solid #5482B9 !important;
+	}
+	.vpdl-bsm-tariff-root .vpdl-bsm-submit-btn {
+		height: 40px;
+		padding: 0 22px;
+		font-weight: 700;
+		background: #D71920 !important;
+		border: 1px solid #D71920 !important;
+		color: #ffffff !important;
+		border-radius: 8px;
+		cursor: pointer;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.vpdl-bsm-tariff-root .vpdl-bsm-submit-btn:hover {
+		background: #B01218 !important;
+		border-color: #B01218 !important;
+	}
+	.vpdl-bsm-tariff-root .vpdl-bsm-table thead th {
+		background: #0B0B0D !important;
+		color: #ffffff !important;
+	}
+	.vpdl-bsm-tariff-root .vpdl-btn-delete {
+		color: #D71920 !important;
+		border-color: rgba(215, 25, 32, 0.28) !important;
+	}
+	.vpdl-bsm-tariff-root .vpdl-btn-delete:hover {
+		background: #D71920 !important;
+		color: #ffffff !important;
+	}
+</style>
+
+<div class="vpdl-bsm-tariff-root" id="vpdlBsmTariffWrap" style="display: flex; flex-direction: column; gap: 24px;">
 
 	<?php if ( $is_admin && $edit_tariff_item ) : ?>
 		<!-- Dedicated Edit Tariff Card (Replaces Modal) -->
-		<div class="vpdl-bsm-card vpdl-bsm-card-pad" style="border: 2px solid var(--vpdl-accent);">
-			<div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--vpdl-border-color); padding-bottom: 14px; margin-bottom: 20px;">
-				<h3 style="margin: 0; font-size: 16px; font-weight: 800; color: var(--vpdl-text-main); display: flex; align-items: center; gap: 8px;">
-					<?php echo vpdl_get_svg( 'edit', '', 16 ); ?>
-					<span><?php esc_html_e( 'Edit BSM Tariff Service', 'vpdl-management' ); ?> (<span style="font-family: monospace; color: var(--vpdl-accent);"><?php echo esc_html( $edit_tariff_item->code ); ?></span>)</span>
-				</h3>
+		<div class="vpdl-bsm-card vpdl-bsm-card-pad" style="border: 2px solid #D71920;">
+			<div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1px solid var(--vpdl-border-color); padding-bottom: 14px; margin-bottom: 20px; gap: 12px; flex-wrap: wrap;">
+				<div>
+					<div style="font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; color: #5C4D8C; margin-bottom: 4px;">
+						<?php esc_html_e( 'RATE CARD ITEM MODIFICATION', 'vpdl-management' ); ?>
+					</div>
+					<h3 style="margin: 0; font-size: 16px; font-weight: 800; color: var(--vpdl-text-main); display: flex; align-items: center; gap: 8px;">
+						<?php echo vpdl_get_svg( 'edit', '', 16 ); ?>
+						<span>
+							<?php esc_html_e( 'Edit BSM Tariff Service', 'vpdl-management' ); ?>
+							(<span style="font-family: monospace; color: #D71920;"><?php echo esc_html( (string) $edit_tariff_item->code ); ?></span>)
+						</span>
+					</h3>
+				</div>
 				<a href="<?php echo esc_url( $tariff_page_url ); ?>" style="color: var(--vpdl-text-muted); text-decoration: none; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px;">
 					<?php echo vpdl_get_svg( 'close', '', 14 ); ?>
 					<span><?php esc_html_e( 'Cancel Edit', 'vpdl-management' ); ?></span>
 				</a>
 			</div>
 
-			<form method="POST" action="<?php echo esc_url( $base_url ); ?>">
+			<form method="POST" action="<?php echo esc_url( admin_url( 'admin.php?page=vpdl' ) ); ?>" id="vpdlBsmEditTariffForm">
 				<?php wp_nonce_field( 'vpdl_secure_action', 'vpdl_action_nonce' ); ?>
 				<input type="hidden" name="vpdl_action" value="update_bsm_tariff">
+				<input type="hidden" name="return_view" value="bsm">
 				<input type="hidden" name="service_id" value="<?php echo esc_attr( (string) $edit_tariff_item->id ); ?>">
 
 				<div class="vpdl-bsm-grid-2 vpdl-bsm-form-group">
 					<div>
-						<label for="edit_bsm_tariff_desc"><?php esc_html_e( 'Item / Scope Description', 'vpdl-management' ); ?> *</label>
-						<input type="text" name="description" id="edit_bsm_tariff_desc" value="<?php echo esc_attr( $edit_tariff_item->description ); ?>" required class="vpdl-bsm-input">
+						<label for="edit_bsm_tariff_desc"><?php esc_html_e( 'Item / Scope Description', 'vpdl-management' ); ?> <span style="color: #D71920;">*</span></label>
+						<input type="text" name="description" id="edit_bsm_tariff_desc" value="<?php echo esc_attr( (string) $edit_tariff_item->description ); ?>" required class="vpdl-bsm-input">
 					</div>
 					<div>
-						<label for="edit_bsm_tariff_fee"><?php esc_html_e( 'Standard Fee (Excl. VAT)', 'vpdl-management' ); ?> *</label>
-						<input type="number" step="0.01" min="0" name="fee" id="edit_bsm_tariff_fee" value="<?php echo esc_attr( (string) $edit_tariff_item->fee ); ?>" required class="vpdl-bsm-input" style="font-family: monospace; font-weight: 800;">
+						<label for="edit_bsm_tariff_fee"><?php esc_html_e( 'Standard Fee (Excl. VAT)', 'vpdl-management' ); ?> <span style="color: #D71920;">*</span></label>
+						<input type="number" step="0.01" min="0" name="fee" id="edit_bsm_tariff_fee" value="<?php echo esc_attr( (string) $edit_tariff_item->fee ); ?>" required class="vpdl-bsm-input" style="font-family: monospace; font-weight: 800; color: #5482B9;">
 					</div>
 				</div>
 
-				<div style="display: flex; gap: 10px; align-items: center;">
-					<button type="submit" class="button button-primary" style="height: 40px; padding: 0 22px; font-weight: 700; background: var(--vpdl-accent); border: none; border-radius: 8px; display: inline-flex; align-items: center; gap: 6px;">
+				<div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+					<button type="submit" class="vpdl-bsm-submit-btn">
 						<?php echo vpdl_get_svg( 'check', '', 14 ); ?>
 						<span><?php esc_html_e( 'Save Changes', 'vpdl-management' ); ?></span>
 					</button>
-					<a href="<?php echo esc_url( $tariff_page_url ); ?>" class="vpdl-bsm-action-btn" style="background: var(--vpdl-card-bg); border-color: var(--vpdl-border-color); color: var(--vpdl-text-main); padding: 8px 16px;">
+					<a href="<?php echo esc_url( $tariff_page_url ); ?>" class="vpdl-bsm-action-btn" style="background: var(--vpdl-card-bg); border-color: var(--vpdl-border-color); color: var(--vpdl-text-main); padding: 8px 16px; text-decoration: none;">
 						<span><?php esc_html_e( 'Discard', 'vpdl-management' ); ?></span>
 					</a>
 				</div>
@@ -72,31 +130,35 @@ if ( $is_admin && $edit_service_id > 0 ) {
 
 	<?php elseif ( $is_admin ) : ?>
 		<!-- Add New Tariff Item Form -->
-		<div class="vpdl-bsm-card vpdl-bsm-card-pad">
-			<h3 style="margin: 0 0 16px 0; font-size: 15px; font-weight: 800; color: var(--vpdl-text-main); display: flex; align-items: center; gap: 8px;">
+		<div class="vpdl-bsm-card vpdl-bsm-card-pad vpdl-bsm-tariff-form-card">
+			<div style="font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; color: #5C4D8C; margin-bottom: 4px;">
+				<?php esc_html_e( 'NEW SURVEY & NOTICE FEE ENTRY', 'vpdl-management' ); ?>
+			</div>
+			<h3 style="margin: 0 0 16px 0; font-size: 15.5px; font-weight: 800; color: var(--vpdl-text-main); display: flex; align-items: center; gap: 8px;">
 				<?php echo vpdl_get_svg( 'plus', '', 16 ); ?>
 				<span><?php esc_html_e( 'Add New Building Survey Tariff Item', 'vpdl-management' ); ?></span>
 			</h3>
 
-			<form method="POST" action="<?php echo esc_url( $base_url ); ?>">
+			<form method="POST" action="<?php echo esc_url( admin_url( 'admin.php?page=vpdl' ) ); ?>" id="vpdlBsmAddTariffForm">
 				<?php wp_nonce_field( 'vpdl_secure_action', 'vpdl_action_nonce' ); ?>
 				<input type="hidden" name="vpdl_action" value="add_bsm_tariff">
+				<input type="hidden" name="return_view" value="bsm">
 
 				<div class="vpdl-tariff-grid-add">
 					<div>
-						<label for="vpdl_bsm_tariff_code" style="display: block; font-size: 12px; font-weight: 700; margin-bottom: 6px;"><?php esc_html_e( 'Service Code', 'vpdl-management' ); ?> *</label>
+						<label for="vpdl_bsm_tariff_code" style="display: block; font-size: 12px; font-weight: 700; margin-bottom: 6px;"><?php esc_html_e( 'Service Code', 'vpdl-management' ); ?> <span style="color: #D71920;">*</span></label>
 						<input type="text" id="vpdl_bsm_tariff_code" name="code" placeholder="<?php esc_attr_e( 'e.g. BSM 04', 'vpdl-management' ); ?>" required class="vpdl-bsm-input" style="font-family: monospace; font-weight: 800; text-transform: uppercase;">
 					</div>
 					<div>
-						<label for="vpdl_bsm_tariff_desc" style="display: block; font-size: 12px; font-weight: 700; margin-bottom: 6px;"><?php esc_html_e( 'Item / Scope Description', 'vpdl-management' ); ?> *</label>
+						<label for="vpdl_bsm_tariff_desc" style="display: block; font-size: 12px; font-weight: 700; margin-bottom: 6px;"><?php esc_html_e( 'Item / Scope Description', 'vpdl-management' ); ?> <span style="color: #D71920;">*</span></label>
 						<input type="text" id="vpdl_bsm_tariff_desc" name="description" placeholder="<?php esc_attr_e( 'e.g. Commercial Building Condition Survey', 'vpdl-management' ); ?>" required class="vpdl-bsm-input">
 					</div>
 					<div>
-						<label for="vpdl_bsm_tariff_fee" style="display: block; font-size: 12px; font-weight: 700; margin-bottom: 6px;"><?php esc_html_e( 'Base Fee (Excl. VAT)', 'vpdl-management' ); ?> *</label>
-						<input type="number" step="0.01" min="0" id="vpdl_bsm_tariff_fee" name="fee" placeholder="0.00" required class="vpdl-bsm-input" style="font-family: monospace; font-weight: 800;">
+						<label for="vpdl_bsm_tariff_fee" style="display: block; font-size: 12px; font-weight: 700; margin-bottom: 6px;"><?php esc_html_e( 'Base Fee (Excl. VAT)', 'vpdl-management' ); ?> <span style="color: #D71920;">*</span></label>
+						<input type="number" step="0.01" min="0" id="vpdl_bsm_tariff_fee" name="fee" placeholder="0.00" required class="vpdl-bsm-input" style="font-family: monospace; font-weight: 800; color: #5482B9;">
 					</div>
 					<div>
-						<button type="submit" class="button button-primary" style="height: 42px; padding: 0 22px; font-weight: 700; border-radius: 8px; background: var(--vpdl-accent); border: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px;">
+						<button type="submit" class="vpdl-bsm-submit-btn" style="height: 42px; white-space: nowrap;">
 							<?php echo vpdl_get_svg( 'plus', '', 14 ); ?>
 							<span><?php esc_html_e( 'Add to Catalog', 'vpdl-management' ); ?></span>
 						</button>
@@ -107,14 +169,17 @@ if ( $is_admin && $edit_service_id > 0 ) {
 	<?php endif; ?>
 
 	<!-- Active BSM Tariff Table -->
-	<div class="vpdl-bsm-card vpdl-bsm-card-pad">
-		<h3 style="margin: 0 0 16px 0; font-size: 15px; font-weight: 800; color: var(--vpdl-text-main); display: flex; align-items: center; gap: 8px;">
+	<div class="vpdl-bsm-card vpdl-bsm-card-pad vpdl-bsm-tariff-list-card">
+		<div style="font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; color: #5C4D8C; margin-bottom: 4px;">
+			<?php esc_html_e( 'PUBLISHED FEE SCHEDULE', 'vpdl-management' ); ?>
+		</div>
+		<h3 style="margin: 0 0 16px 0; font-size: 15.5px; font-weight: 800; color: var(--vpdl-text-main); display: flex; align-items: center; gap: 8px;">
 			<?php echo vpdl_get_svg( 'survey', '', 16 ); ?>
 			<span><?php esc_html_e( 'Active Building Survey (BSM) Tariff Catalog', 'vpdl-management' ); ?></span>
 		</h3>
 
 		<div class="vpdl-bsm-table-wrap">
-			<table class="vpdl-bsm-table">
+			<table class="vpdl-bsm-table" id="vpdlBsmTariffTable">
 				<thead>
 					<tr>
 						<th style="width: 100px;"><?php esc_html_e( 'Code', 'vpdl-management' ); ?></th>
@@ -126,23 +191,24 @@ if ( $is_admin && $edit_service_id > 0 ) {
 				<tbody>
 					<?php if ( ! empty( $bsm_services ) ) : ?>
 						<?php foreach ( $bsm_services as $srv ) : ?>
-							<tr class="vpdl-bsm-row">
-								<td style="font-family: monospace; font-weight: 800; color: var(--vpdl-accent);">
-									<?php echo esc_html( $srv->code ); ?>
+							<?php $srv_id = absint( $srv->id ?? 0 ); ?>
+							<tr class="vpdl-bsm-row" style="break-inside: avoid;">
+								<td style="font-family: monospace; font-weight: 800; color: #5C4D8C;">
+									<?php echo esc_html( (string) $srv->code ); ?>
 								</td>
-								<td style="font-weight: 600; color: var(--vpdl-text-main);">
-									<?php echo esc_html( $srv->description ); ?>
+								<td style="font-weight: 700; color: var(--vpdl-text-main);">
+									<?php echo esc_html( (string) $srv->description ); ?>
 								</td>
-								<td style="text-align: right; font-family: monospace; font-weight: 800; color: #10b981; font-size: 14px;">
+								<td style="text-align: right; font-family: monospace; font-weight: 800; color: #5482B9; font-size: 14px; white-space: nowrap;">
 									<?php echo esc_html( $currency . ' ' . number_format( (float) $srv->fee, 2 ) ); ?>
 								</td>
 								<td style="text-align: right; white-space: nowrap;">
 									<?php if ( $is_admin ) : ?>
-										<a href="<?php echo esc_url( add_query_arg( array( 'sub' => 'tariff', 'edit_service' => $srv->id ), $base_url ) ); ?>" class="vpdl-bsm-action-btn vpdl-btn-edit">
+										<a href="<?php echo esc_url( add_query_arg( array( 'sub' => 'tariff', 'edit_service' => $srv_id ), $base_url ) ); ?>" class="vpdl-bsm-action-btn vpdl-btn-edit" style="text-decoration: none;">
 											<?php echo vpdl_get_svg( 'edit', '', 13 ); ?>
 											<span><?php esc_html_e( 'Edit', 'vpdl-management' ); ?></span>
 										</a>
-										<a href="<?php echo esc_url( add_query_arg( array( 'sub' => 'delete', 'type' => 'tariff', 'service_id' => $srv->id ), $base_url ) ); ?>" class="vpdl-bsm-action-btn vpdl-btn-delete">
+										<a href="<?php echo esc_url( add_query_arg( array( 'sub' => 'delete', 'type' => 'tariff', 'service_id' => $srv_id ), $base_url ) ); ?>" class="vpdl-bsm-action-btn vpdl-btn-delete" style="text-decoration: none;">
 											<?php echo vpdl_get_svg( 'trash', '', 13 ); ?>
 											<span><?php esc_html_e( 'Delete', 'vpdl-management' ); ?></span>
 										</a>

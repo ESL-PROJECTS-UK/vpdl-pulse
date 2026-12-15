@@ -4,11 +4,15 @@
  * File: views/quotes/page-list.php
  *
  * @package VPDLManagement
- * @version 1.3.1
+ * @version 1.3.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
+}
+
+if ( ! current_user_can( 'vpdl_access_terminal' ) && ! current_user_can( 'vpdl_create_quotes' ) && ! current_user_can( 'manage_options' ) ) {
+	wp_die( esc_html__( 'Unauthorized access.', 'vpdl-management' ), 403 );
 }
 
 global $wpdb;
@@ -17,19 +21,21 @@ if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
 }
 
 if ( ! is_object( $wpdb ) ) {
-	echo '<div class="vpdl-q-card vpdl-q-clean-card"><p style="margin:0; color:#b91c1c; font-weight:600;">' . esc_html__( 'Database connection is unavailable.', 'vpdl-management' ) . '</p></div>';
+	echo '<div class="vpdl-q-card vpdl-q-clean-card" style="border-top: 4px solid #D71920;"><p style="margin:0; color:#D71920; font-weight:700;">' . esc_html__( 'Database connection is unavailable.', 'vpdl-management' ) . '</p></div>';
 	return;
 }
 
-$t_quotes = ! empty( $t_quotes ) ? (string) $t_quotes : $wpdb->prefix . 'vpdl_quotations';
-$t_cust   = ! empty( $t_cust ) ? (string) $t_cust : $wpdb->prefix . 'vpdl_customers';
-$currency = isset( $currency ) ? (string) $currency : (string) get_option( 'vpdl_currency', '£' );
-$b_name   = (string) get_option( 'vpdl_business_name', 'VOLUME PLANNING AND DEVELOPMENTS LIMITED' );
+$t_quotes         = ! empty( $t_quotes ) ? (string) $t_quotes : $wpdb->prefix . 'vpdl_quotations';
+$t_cust           = ! empty( $t_cust ) ? (string) $t_cust : $wpdb->prefix . 'vpdl_customers';
+$currency         = isset( $currency ) ? (string) $currency : (string) get_option( 'vpdl_currency', '£' );
+$b_name           = (string) get_option( 'vpdl_business_name', 'VOLUME PLANNING AND DEVELOPMENTS LIMITED' );
+$is_admin         = current_user_can( 'manage_options' );
+$can_create_quote = $is_admin || current_user_can( 'vpdl_create_quotes' );
 
 // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 $quotes = $wpdb->get_results(
 	"SELECT q.id, q.quote_number, q.customer_id, q.subtotal, q.vat_amount, q.grand_total, q.status, q.access_token, q.created_at,
-	        c.name AS customer_name, c.email AS customer_email, c.phone AS customer_phone
+			c.name AS customer_name, c.email AS customer_email, c.phone AS customer_phone
 	 FROM {$t_quotes} q
 	 LEFT JOIN {$t_cust} c ON q.customer_id = c.id
 	 ORDER BY q.id DESC
@@ -67,7 +73,7 @@ $vpdl_list_quote_wa_url = static function ( $quote, $currency, $b_name ) {
 		. 'View full quote: ' . $share_url;
 
 	$digits = ! empty( $quote->customer_phone ) ? preg_replace( '/[^0-9]/', '', (string) $quote->customer_phone ) : '';
-	if ( strlen( $digits ) === 11 && strpos( $digits, '07' ) === 0 ) {
+	if ( 11 === strlen( $digits ) && 0 === strpos( $digits, '07' ) ) {
 		$digits = '44' . substr( $digits, 1 );
 	}
 
@@ -78,7 +84,51 @@ $vpdl_list_quote_wa_url = static function ( $quote, $currency, $b_name ) {
 };
 ?>
 
-<div class="vpdl-q-card vpdl-q-clean-card">
+<style>
+	.vpdl-q-list-root {
+		border-top: 3px solid #D71920 !important;
+	}
+	.vpdl-q-list-root .vpdl-q-mono-ref {
+		color: #0B0B0D !important;
+		font-weight: 800;
+	}
+	.vpdl-q-list-root .vpdl-q-gross-total {
+		color: #5482B9 !important;
+		font-weight: 800;
+	}
+	.vpdl-q-list-root .vpdl-q-badge-draft {
+		background: rgba(92, 77, 140, 0.12) !important;
+		color: #5C4D8C !important;
+		border: 1px solid rgba(92, 77, 140, 0.28);
+	}
+	.vpdl-q-list-root .vpdl-q-badge-sent,
+	.vpdl-q-list-root .vpdl-q-badge-accepted {
+		background: rgba(84, 130, 185, 0.14) !important;
+		color: #5482B9 !important;
+		border: 1px solid rgba(84, 130, 185, 0.30);
+	}
+	.vpdl-q-list-root .vpdl-q-badge-rejected {
+		background: rgba(215, 25, 32, 0.10) !important;
+		color: #D71920 !important;
+		border: 1px solid rgba(215, 25, 32, 0.28);
+	}
+	.vpdl-q-list-root .vpdl-q-btn-mail {
+		background: #0B0B0D !important;
+		color: #ffffff !important;
+		border-color: #0B0B0D !important;
+		cursor: pointer;
+	}
+	.vpdl-q-list-root .vpdl-q-btn-delete {
+		color: #D71920 !important;
+		border-color: rgba(215, 25, 32, 0.28) !important;
+	}
+	.vpdl-q-list-root .vpdl-q-btn-delete:hover {
+		background: #D71920 !important;
+		color: #ffffff !important;
+	}
+</style>
+
+<div class="vpdl-q-card vpdl-q-clean-card vpdl-q-list-root" id="vpdlQuotesListCard">
 	<div class="vpdl-q-toolbar vpdl-no-print">
 		<input
 			type="text"
@@ -87,7 +137,13 @@ $vpdl_list_quote_wa_url = static function ( $quote, $currency, $b_name ) {
 			class="vpdl-q-search-box"
 		>
 		<span id="vpdlQuoteCountDisplay" class="vpdl-q-count-pill">
-			<?php printf( esc_html__( '%d Quotations', 'vpdl-management' ), absint( is_array( $quotes ) ? count( $quotes ) : 0 ) ); ?>
+			<?php
+			printf(
+				/* translators: %d: number of quotations displayed */
+				esc_html__( '%d Quotations', 'vpdl-management' ),
+				absint( is_array( $quotes ) ? count( $quotes ) : 0 )
+			);
+			?>
 		</span>
 	</div>
 
@@ -113,6 +169,7 @@ $vpdl_list_quote_wa_url = static function ( $quote, $currency, $b_name ) {
 				<?php else : ?>
 					<?php
 					foreach ( $quotes as $q ) :
+						$quote_id     = absint( $q->id ?? 0 );
 						$st_val       = ! empty( $q->status ) ? (string) $q->status : 'Draft';
 						$st_lower     = strtolower( $st_val );
 						$status_class = 'vpdl-q-badge-draft';
@@ -131,12 +188,30 @@ $vpdl_list_quote_wa_url = static function ( $quote, $currency, $b_name ) {
 								'view'     => 'quotes',
 								'subview'  => 'view',
 								'sub'      => 'view',
-								'quote_id' => absint( $q->id ),
+								'quote_id' => $quote_id,
+							),
+							admin_url( 'admin.php?page=vpdl' )
+						);
+						$edit_url     = add_query_arg(
+							array(
+								'view'     => 'quotes',
+								'subview'  => 'edit',
+								'sub'      => 'edit',
+								'quote_id' => $quote_id,
+							),
+							admin_url( 'admin.php?page=vpdl' )
+						);
+						$del_url      = add_query_arg(
+							array(
+								'view'     => 'quotes',
+								'subview'  => 'delete',
+								'sub'      => 'delete',
+								'quote_id' => $quote_id,
 							),
 							admin_url( 'admin.php?page=vpdl' )
 						);
 						$wa_url       = $vpdl_list_quote_wa_url( $q, $currency, $b_name );
-						$email_id     = 'vpdl_q_email_' . absint( $q->id );
+						$email_id     = 'vpdl_q_email_' . $quote_id;
 						?>
 						<tr class="vpdl-quotes-row" style="break-inside: avoid;">
 							<td>
@@ -156,16 +231,30 @@ $vpdl_list_quote_wa_url = static function ( $quote, $currency, $b_name ) {
 							</td>
 							<td class="vpdl-no-print">
 								<div class="vpdl-q-clean-actions">
-									<a href="<?php echo esc_url( $view_url ); ?>" class="vpdl-q-btn vpdl-q-btn-primary-soft">
+									<a href="<?php echo esc_url( $view_url ); ?>" class="vpdl-q-btn vpdl-q-btn-primary-soft" style="text-decoration: none;">
 										<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'eye', '', 13 ) : ''; ?>
 										<span><?php esc_html_e( 'View', 'vpdl-management' ); ?></span>
 									</a>
+
+									<?php if ( $can_create_quote ) : ?>
+										<a href="<?php echo esc_url( $edit_url ); ?>" class="vpdl-q-btn vpdl-q-btn-primary-soft" style="text-decoration: none;">
+											<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'edit', '', 13 ) : ''; ?>
+											<span><?php esc_html_e( 'Edit', 'vpdl-management' ); ?></span>
+										</a>
+									<?php endif; ?>
+
+									<?php if ( $is_admin ) : ?>
+										<a href="<?php echo esc_url( $del_url ); ?>" class="vpdl-q-btn vpdl-q-btn-delete" style="text-decoration: none;">
+											<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'trash', '', 13 ) : ''; ?>
+										</a>
+									<?php endif; ?>
 
 									<button
 										type="button"
 										class="vpdl-q-btn vpdl-q-btn-wa"
 										data-action="send-whatsapp"
 										data-wa-url="<?php echo esc_url( $wa_url ); ?>"
+										style="cursor: pointer;"
 									>
 										<?php echo function_exists( 'vpdl_get_svg' ) ? vpdl_get_svg( 'whatsapp', '', 13 ) : ''; ?>
 										<span><?php esc_html_e( 'WhatsApp', 'vpdl-management' ); ?></span>
@@ -179,7 +268,7 @@ $vpdl_list_quote_wa_url = static function ( $quote, $currency, $b_name ) {
 									>
 										<?php wp_nonce_field( 'vpdl_send_quote_email_action', 'vpdl_quote_email_nonce' ); ?>
 										<input type="hidden" name="action" value="vpdl_send_quote_email">
-										<input type="hidden" name="quote_id" value="<?php echo absint( $q->id ); ?>">
+										<input type="hidden" name="quote_id" value="<?php echo absint( $quote_id ); ?>">
 										<input type="hidden" name="is_test_send" value="0">
 										<label for="<?php echo esc_attr( $email_id ); ?>" class="screen-reader-text">
 											<?php esc_html_e( 'Recipient email', 'vpdl-management' ); ?>
