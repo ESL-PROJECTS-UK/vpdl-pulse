@@ -4,11 +4,33 @@
  * File: inc/menu.php
  *
  * @package VPDLManagement
- * @version 1.3.2
+ * @version 1.3.4
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
+}
+
+if ( ! function_exists( 'vpdl_menu_svg' ) ) {
+	function vpdl_menu_svg( $icon, $class = '', $size = 18 ) {
+		if ( function_exists( 'vpdl_get_svg' ) ) {
+			return vpdl_get_svg( $icon, $class, $size );
+		}
+		return '';
+	}
+}
+
+if ( ! function_exists( 'vpdl_menu_logo_url' ) ) {
+	function vpdl_menu_logo_url() {
+		if ( function_exists( 'vpdl_get_company_logo_url' ) ) {
+			$url = (string) vpdl_get_company_logo_url();
+			if ( '' !== $url ) {
+				return $url;
+			}
+		}
+		$opt_url = (string) get_option( 'vpdl_logo_url', '' );
+		return '' !== $opt_url ? $opt_url : 'https://pulse.vpdl.co.uk/wp-content/uploads/2026/12/logo.png';
+	}
 }
 
 add_action( 'admin_menu', 'vpdl_register_menu' );
@@ -38,6 +60,7 @@ function vpdl_render_application() {
 		wp_die( esc_html__( 'Unauthorized access.', 'vpdl-management' ), 403 );
 	}
 
+	$plugin_dir  = defined( 'VPDL_PATH' ) ? (string) VPDL_PATH : plugin_dir_path( __DIR__ );
 	$is_admin    = current_user_can( 'manage_options' );
 	$can_finance = $is_admin || current_user_can( 'vpdl_view_finances' );
 
@@ -60,10 +83,11 @@ function vpdl_render_application() {
 		'accounts',
 		'team',
 		'reports',
+		'website',
 		'settings',
 	);
 
-	$admin_only_views   = array( 'services', 'team', 'settings' );
+	$admin_only_views   = array( 'services', 'team', 'website', 'settings' );
 	$finance_only_views = array( 'accounts', 'reports' );
 
 	$current_view = isset( $_GET['view'] ) ? sanitize_key( wp_unslash( $_GET['view'] ) ) : 'dashboard';
@@ -140,8 +164,12 @@ function vpdl_render_application() {
 	$views_with_local_alerts = array( 'accounts', 'bsm', 'customers', 'invoices', 'pdm', 'pmc', 'sdm', 'services', 'schemes', 'suppliers', 'team' );
 	$show_global_flash       = isset( $flash_map[ $msg_code ] ) && ! in_array( $current_view, $views_with_local_alerts, true );
 
-	$b_name   = (string) get_option( 'vpdl_business_name', 'VOLUME PLANNING AND DEVELOPMENTS LIMITED' );
-	$logo_url = vpdl_get_company_logo_url();
+	$b_name       = (string) get_option( 'vpdl_business_name', 'VOLUME PLANNING AND DEVELOPMENTS LIMITED' );
+	$logo_url     = vpdl_menu_logo_url();
+	$current_user = wp_get_current_user();
+	$user_initial = function_exists( 'mb_substr' )
+		? strtoupper( (string) mb_substr( (string) $current_user->display_name, 0, 1 ) )
+		: strtoupper( substr( (string) $current_user->display_name, 0, 1 ) );
 	?>
 	<div class="vpdl-shell vpdl-terminal-shell" id="vpdlAppShell" data-theme="light">
 		<style>
@@ -179,10 +207,10 @@ function vpdl_render_application() {
 			}
 
 			[data-theme="dark"] {
-				--vpdl-brand-red: #EF4444;
-				--vpdl-brand-red-hover: #D71920;
-				--vpdl-brand-purple: #8B7CC8;
-				--vpdl-brand-blue: #7BA3D6;
+				--vpdl-brand-red: #D71920;
+				--vpdl-brand-red-hover: #B01218;
+				--vpdl-brand-purple: #5C4D8C;
+				--vpdl-brand-blue: #5482B9;
 				--vpdl-brand-black: #0B0B0D;
 				--vpdl-sidebar-bg: #0b0e14;
 				--vpdl-sidebar-border: #1e2433;
@@ -190,9 +218,9 @@ function vpdl_render_application() {
 				--vpdl-sidebar-text: #9ca3af;
 				--vpdl-sidebar-text-hover: #f87171;
 				--vpdl-sidebar-text-muted: #6b7280;
-				--vpdl-sidebar-hover-bg: rgba(215, 25, 32, 0.10);
-				--vpdl-sidebar-active-bg: rgba(215, 25, 32, 0.16);
-				--vpdl-sidebar-active-text: #f87171;
+				--vpdl-sidebar-hover-bg: rgba(215, 25, 32, 0.12);
+				--vpdl-sidebar-active-bg: rgba(215, 25, 32, 0.18);
+				--vpdl-sidebar-active-text: #ffffff;
 				--vpdl-sidebar-user-card: rgba(255, 255, 255, 0.03);
 				--vpdl-sidebar-user-name: #f9fafb;
 				--vpdl-theme-btn-bg: rgba(0, 0, 0, 0.35);
@@ -204,8 +232,8 @@ function vpdl_render_application() {
 				--vpdl-border-color: #1e2433;
 				--vpdl-text-main: #f9fafb;
 				--vpdl-text-muted: #9ca3af;
-				--vpdl-accent: #EF4444;
-				--vpdl-accent-hover: #D71920;
+				--vpdl-accent: #D71920;
+				--vpdl-accent-hover: #B01218;
 				--vpdl-input-bg: #161c2a;
 				--vpdl-input-border: #2d3548;
 				--vpdl-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.25);
@@ -297,7 +325,7 @@ function vpdl_render_application() {
 			.vpdl-nav-item.vpdl-active a {
 				background: var(--vpdl-sidebar-active-bg) !important;
 				color: var(--vpdl-sidebar-active-text) !important;
-				border-left-color: var(--vpdl-brand-red) !important;
+				border-left-color: #D71920 !important;
 				font-weight: 700;
 			}
 
@@ -319,7 +347,7 @@ function vpdl_render_application() {
 			}
 			.vpdl-theme-btn.vpdl-theme-active {
 				background: var(--vpdl-theme-btn-active) !important;
-				color: var(--vpdl-brand-red) !important;
+				color: #D71920 !important;
 				box-shadow: var(--vpdl-theme-btn-shadow);
 			}
 
@@ -343,7 +371,7 @@ function vpdl_render_application() {
 
 			.vpdl-shell input:focus, .vpdl-shell select:focus, .vpdl-shell textarea:focus {
 				outline: none !important;
-				border-color: var(--vpdl-brand-red) !important;
+				border-color: #D71920 !important;
 				box-shadow: 0 0 0 3px rgba(215, 25, 32, 0.14) !important;
 			}
 
@@ -397,37 +425,37 @@ function vpdl_render_application() {
 				<ul class="vpdl-nav" style="list-style: none; margin: 0; padding: 0;">
 					<li class="vpdl-nav-item <?php echo ( 'dashboard' === $current_view ) ? 'vpdl-active' : ''; ?>">
 						<a href="<?php echo esc_url( add_query_arg( 'view', 'dashboard', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'dashboard', '', 19 ); ?>
+							<?php echo vpdl_menu_svg( 'dashboard', '', 19 ); ?>
 							<span><?php esc_html_e( 'Dashboard', 'vpdl-management' ); ?></span>
 						</a>
 					</li>
 					<li class="vpdl-nav-item <?php echo ( 'pipeline' === $current_view ) ? 'vpdl-active' : ''; ?>">
 						<a href="<?php echo esc_url( add_query_arg( 'view', 'pipeline', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'pipeline', '', 19 ); ?>
+							<?php echo vpdl_menu_svg( 'pipeline', '', 19 ); ?>
 							<span><?php esc_html_e( 'Work Pipeline', 'vpdl-management' ); ?></span>
 						</a>
 					</li>
 					<li class="vpdl-nav-item <?php echo ( 'customers' === $current_view ) ? 'vpdl-active' : ''; ?>">
 						<a href="<?php echo esc_url( add_query_arg( 'view', 'customers', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'customers', '', 19 ); ?>
+							<?php echo vpdl_menu_svg( 'customers', '', 19 ); ?>
 							<span><?php esc_html_e( 'Clients & Leads', 'vpdl-management' ); ?></span>
 						</a>
 					</li>
 					<li class="vpdl-nav-item <?php echo ( 'suppliers' === $current_view ) ? 'vpdl-active' : ''; ?>">
 						<a href="<?php echo esc_url( add_query_arg( 'view', 'suppliers', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'supplier', '', 19 ); ?>
+							<?php echo vpdl_menu_svg( 'supplier', '', 19 ); ?>
 							<span><?php esc_html_e( 'Suppliers Directory', 'vpdl-management' ); ?></span>
 						</a>
 					</li>
 					<li class="vpdl-nav-item <?php echo ( 'purchase-orders' === $current_view ) ? 'vpdl-active' : ''; ?>">
 						<a href="<?php echo esc_url( add_query_arg( 'view', 'purchase-orders', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'purchase_order', '', 19 ); ?>
+							<?php echo vpdl_menu_svg( 'purchase_order', '', 19 ); ?>
 							<span><?php esc_html_e( 'Purchase Orders', 'vpdl-management' ); ?></span>
 						</a>
 					</li>
 					<li class="vpdl-nav-item <?php echo ( 'quotes' === $current_view ) ? 'vpdl-active' : ''; ?>">
 						<a href="<?php echo esc_url( add_query_arg( 'view', 'quotes', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'planning', '', 19 ); ?>
+							<?php echo vpdl_menu_svg( 'planning', '', 19 ); ?>
 							<span><?php esc_html_e( 'Quotations & Proposals', 'vpdl-management' ); ?></span>
 						</a>
 					</li>
@@ -437,31 +465,31 @@ function vpdl_render_application() {
 				<ul class="vpdl-nav" style="list-style: none; margin: 0; padding: 0;">
 					<li class="vpdl-nav-item <?php echo ( 'pdm' === $current_view ) ? 'vpdl-active' : ''; ?>">
 						<a href="<?php echo esc_url( add_query_arg( 'view', 'pdm', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'planning', '', 19 ); ?>
+							<?php echo vpdl_menu_svg( 'planning', '', 19 ); ?>
 							<span><?php esc_html_e( 'Planning Design (PDM)', 'vpdl-management' ); ?></span>
 						</a>
 					</li>
 					<li class="vpdl-nav-item <?php echo ( 'sdm' === $current_view ) ? 'vpdl-active' : ''; ?>">
 						<a href="<?php echo esc_url( add_query_arg( 'view', 'sdm', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'structural', '', 19 ); ?>
+							<?php echo vpdl_menu_svg( 'structural', '', 19 ); ?>
 							<span><?php esc_html_e( 'Structural Design (SDM)', 'vpdl-management' ); ?></span>
 						</a>
 					</li>
 					<li class="vpdl-nav-item <?php echo ( 'pmc' === $current_view ) ? 'vpdl-active' : ''; ?>">
 						<a href="<?php echo esc_url( add_query_arg( 'view', 'pmc', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'consulting', '', 19 ); ?>
+							<?php echo vpdl_menu_svg( 'consulting', '', 19 ); ?>
 							<span><?php esc_html_e( 'Project Mgmt (PMC)', 'vpdl-management' ); ?></span>
 						</a>
 					</li>
 					<li class="vpdl-nav-item <?php echo ( 'bsm' === $current_view ) ? 'vpdl-active' : ''; ?>">
 						<a href="<?php echo esc_url( add_query_arg( 'view', 'bsm', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'survey', '', 19 ); ?>
+							<?php echo vpdl_menu_svg( 'survey', '', 19 ); ?>
 							<span><?php esc_html_e( 'Building Survey (BSM)', 'vpdl-management' ); ?></span>
 						</a>
 					</li>
 					<li class="vpdl-nav-item <?php echo ( 'schemes' === $current_view ) ? 'vpdl-active' : ''; ?>">
 						<a href="<?php echo esc_url( add_query_arg( 'view', 'schemes', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'schemes', '', 19 ); ?>
+							<?php echo vpdl_menu_svg( 'schemes', '', 19 ); ?>
 							<span><?php esc_html_e( 'Construction Schemes', 'vpdl-management' ); ?></span>
 						</a>
 					</li>
@@ -471,26 +499,26 @@ function vpdl_render_application() {
 				<ul class="vpdl-nav" style="list-style: none; margin: 0; padding: 0;">
 					<li class="vpdl-nav-item <?php echo ( 'invoices' === $current_view ) ? 'vpdl-active' : ''; ?>">
 						<a href="<?php echo esc_url( add_query_arg( 'view', 'invoices', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'invoice', '', 19 ); ?>
+							<?php echo vpdl_menu_svg( 'invoice', '', 19 ); ?>
 							<span><?php esc_html_e( 'Invoices & Billing', 'vpdl-management' ); ?></span>
 						</a>
 					</li>
 					<li class="vpdl-nav-item <?php echo ( 'receipts' === $current_view ) ? 'vpdl-active' : ''; ?>">
 						<a href="<?php echo esc_url( add_query_arg( 'view', 'receipts', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'receipt', '', 19 ); ?>
+							<?php echo vpdl_menu_svg( 'receipt', '', 19 ); ?>
 							<span><?php esc_html_e( 'Paid Receipts', 'vpdl-management' ); ?></span>
 						</a>
 					</li>
 					<li class="vpdl-nav-item <?php echo ( 'consultant-reports' === $current_view ) ? 'vpdl-active' : ''; ?>">
 						<a href="<?php echo esc_url( add_query_arg( 'view', 'consultant-reports', $base_url ) ); ?>">
-							<?php echo vpdl_get_svg( 'reports', '', 19 ); ?>
+							<?php echo vpdl_menu_svg( 'reports', '', 19 ); ?>
 							<span><?php esc_html_e( 'Consultant Reports', 'vpdl-management' ); ?></span>
 						</a>
 					</li>
 					<?php if ( $is_admin ) : ?>
 						<li class="vpdl-nav-item <?php echo ( 'services' === $current_view ) ? 'vpdl-active' : ''; ?>">
 							<a href="<?php echo esc_url( add_query_arg( 'view', 'services', $base_url ) ); ?>">
-								<?php echo vpdl_get_svg( 'settings', '', 19 ); ?>
+								<?php echo vpdl_menu_svg( 'settings', '', 19 ); ?>
 								<span><?php esc_html_e( 'Service Rates & Fees', 'vpdl-management' ); ?></span>
 							</a>
 						</li>
@@ -498,7 +526,7 @@ function vpdl_render_application() {
 					<?php if ( $can_finance ) : ?>
 						<li class="vpdl-nav-item <?php echo ( 'accounts' === $current_view ) ? 'vpdl-active' : ''; ?>">
 							<a href="<?php echo esc_url( add_query_arg( 'view', 'accounts', $base_url ) ); ?>">
-								<?php echo vpdl_get_svg( 'accounts', '', 19 ); ?>
+								<?php echo vpdl_menu_svg( 'accounts', '', 19 ); ?>
 								<span><?php esc_html_e( 'Accounts & VAT', 'vpdl-management' ); ?></span>
 							</a>
 						</li>
@@ -506,7 +534,7 @@ function vpdl_render_application() {
 					<?php if ( $is_admin ) : ?>
 						<li class="vpdl-nav-item <?php echo ( 'team' === $current_view ) ? 'vpdl-active' : ''; ?>">
 							<a href="<?php echo esc_url( add_query_arg( 'view', 'team', $base_url ) ); ?>">
-								<?php echo vpdl_get_svg( 'team', '', 19 ); ?>
+								<?php echo vpdl_menu_svg( 'team', '', 19 ); ?>
 								<span><?php esc_html_e( 'Team & Agents', 'vpdl-management' ); ?></span>
 							</a>
 						</li>
@@ -514,15 +542,23 @@ function vpdl_render_application() {
 					<?php if ( $can_finance ) : ?>
 						<li class="vpdl-nav-item <?php echo ( 'reports' === $current_view ) ? 'vpdl-active' : ''; ?>">
 							<a href="<?php echo esc_url( add_query_arg( 'view', 'reports', $base_url ) ); ?>">
-								<?php echo vpdl_get_svg( 'reports', '', 19 ); ?>
+								<?php echo vpdl_menu_svg( 'reports', '', 19 ); ?>
 								<span><?php esc_html_e( 'Audit Reports', 'vpdl-management' ); ?></span>
+							</a>
+						</li>
+					<?php endif; ?>
+					<?php if ( $is_admin ) : ?>
+						<li class="vpdl-nav-item <?php echo ( 'website' === $current_view ) ? 'vpdl-active' : ''; ?>">
+							<a href="<?php echo esc_url( add_query_arg( 'view', 'website', $base_url ) ); ?>">
+								<?php echo vpdl_menu_svg( 'globe', '', 19 ); ?>
+								<span><?php esc_html_e( 'Website', 'vpdl-management' ); ?></span>
 							</a>
 						</li>
 					<?php endif; ?>
 					<?php if ( $is_admin ) : ?>
 						<li class="vpdl-nav-item <?php echo ( 'settings' === $current_view ) ? 'vpdl-active' : ''; ?>">
 							<a href="<?php echo esc_url( add_query_arg( 'view', 'settings', $base_url ) ); ?>">
-								<?php echo vpdl_get_svg( 'settings', '', 19 ); ?>
+								<?php echo vpdl_menu_svg( 'settings', '', 19 ); ?>
 								<span><?php esc_html_e( 'Settings', 'vpdl-management' ); ?></span>
 							</a>
 						</li>
@@ -533,23 +569,23 @@ function vpdl_render_application() {
 			<div style="flex-shrink: 0; border-top: 1px solid var(--vpdl-sidebar-border); padding-top: 14px;">
 				<div style="display: flex; align-items: center; justify-content: space-between; background: var(--vpdl-theme-btn-bg); border: 1px solid var(--vpdl-sidebar-border); border-radius: 8px; padding: 4px; margin-bottom: 12px;">
 					<button type="button" id="vpdlThemeLightBtn" class="vpdl-theme-btn" onclick="vpdlSetTheme('light')">
-						<?php echo vpdl_get_svg( 'sun', '', 15 ); ?>
+						<?php echo vpdl_menu_svg( 'sun', '', 15 ); ?>
 						<span><?php esc_html_e( 'Light', 'vpdl-management' ); ?></span>
 					</button>
 					<button type="button" id="vpdlThemeDarkBtn" class="vpdl-theme-btn" onclick="vpdlSetTheme('dark')">
-						<?php echo vpdl_get_svg( 'moon', '', 15 ); ?>
+						<?php echo vpdl_menu_svg( 'moon', '', 15 ); ?>
 						<span><?php esc_html_e( 'Dark', 'vpdl-management' ); ?></span>
 					</button>
 				</div>
 
 				<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px; border-radius: 8px; background: var(--vpdl-sidebar-user-card); border: 1px solid var(--vpdl-sidebar-border);">
 					<div style="display: flex; align-items: center; gap: 10px; overflow: hidden;">
-						<div style="width: 32px; height: 32px; border-radius: 6px; background: #D71920; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; color: #fff;">
-							<?php echo esc_html( strtoupper( substr( wp_get_current_user()->display_name, 0, 1 ) ) ); ?>
+						<div style="width: 32px; height: 32px; border-radius: 6px; background: #D71920; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; color: #ffffff;">
+							<?php echo esc_html( $user_initial ); ?>
 						</div>
 						<div style="overflow: hidden;">
 							<div style="font-size: 12.5px; font-weight: 700; color: var(--vpdl-sidebar-user-name); white-space: nowrap; text-overflow: ellipsis; overflow: hidden;">
-								<?php echo esc_html( wp_get_current_user()->display_name ); ?>
+								<?php echo esc_html( (string) $current_user->display_name ); ?>
 							</div>
 							<div style="font-size: 10.5px; color: var(--vpdl-sidebar-text-muted);">
 								<?php echo $is_admin ? esc_html__( 'Executive Director', 'vpdl-management' ) : esc_html__( 'Staff Specialist', 'vpdl-management' ); ?>
@@ -557,7 +593,7 @@ function vpdl_render_application() {
 						</div>
 					</div>
 					<a href="<?php echo esc_url( wp_logout_url( admin_url( 'index.php' ) ) ); ?>" title="<?php esc_attr_e( 'Logout', 'vpdl-management' ); ?>" style="color: #D71920; display: flex; align-items: center; justify-content: center; padding: 6px; border-radius: 6px; text-decoration: none;">
-						<?php echo vpdl_get_svg( 'logout', '', 16 ); ?>
+						<?php echo vpdl_menu_svg( 'logout', '', 16 ); ?>
 					</a>
 				</div>
 			</div>
@@ -585,15 +621,15 @@ function vpdl_render_application() {
 				if ( $show_global_flash ) :
 					$is_error = 'error' === $flash_map[ $msg_code ]['type'];
 					?>
-					<div class="vpdl-no-print" style="<?php echo $is_error ? 'background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c;' : 'background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46;'; ?> padding: 12px 18px; border-radius: 8px; margin-bottom: 24px; font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 10px;">
-						<?php echo vpdl_get_svg( $is_error ? 'settings' : 'check', '', 16 ); ?>
+					<div class="vpdl-no-print" style="<?php echo $is_error ? 'background: #fef2f2; border: 1px solid #D71920; color: #D71920;' : 'background: rgba(84, 130, 185, 0.10); border: 1px solid #5482B9; color: #0B0B0D;'; ?> padding: 12px 18px; border-radius: 8px; margin-bottom: 24px; font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 10px;">
+						<?php echo vpdl_menu_svg( $is_error ? 'settings' : 'check', '', 16 ); ?>
 						<span><?php echo esc_html( $flash_map[ $msg_code ]['msg'] ); ?></span>
 					</div>
 				<?php endif; ?>
 
 				<?php
-				$subfolder_path = VPDL_PATH . 'views/' . $current_view . '/' . $current_view . '.php';
-				$flat_path      = VPDL_PATH . 'views/' . $current_view . '.php';
+				$subfolder_path = trailingslashit( $plugin_dir ) . 'views/' . $current_view . '/' . $current_view . '.php';
+				$flat_path      = trailingslashit( $plugin_dir ) . 'views/' . $current_view . '.php';
 
 				$view_path = '';
 				if ( file_exists( $subfolder_path ) ) {
@@ -605,7 +641,7 @@ function vpdl_render_application() {
 				if ( ! empty( $view_path ) ) {
 					include $view_path;
 				} else {
-					echo '<div class="vpdl-panel" style="padding: 48px 24px; text-align: center;">';
+					echo '<div class="vpdl-panel" style="padding: 48px 24px; text-align: center; border-top: 4px solid #D71920;">';
 					echo '<h3 style="margin-top:0; font-size:18px; font-weight:700;">' . esc_html( ucwords( str_replace( '-', ' ', $current_view ) ) ) . ' ' . esc_html__( 'Module', 'vpdl-management' ) . '</h3>';
 					echo '<p style="color: var(--vpdl-text-muted); font-size:13.5px;">' . esc_html__( 'Configured view partial not found:', 'vpdl-management' ) . ' <code>views/' . esc_html( $current_view ) . '.php</code></p>';
 					echo '</div>';

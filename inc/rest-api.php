@@ -4,7 +4,7 @@
  * File: inc/rest-api.php
  *
  * @package VPDLManagement
- * @version 1.3.1
+ * @version 1.4.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -44,7 +44,7 @@ function vpdl_pulse_resolve_theme_base_url() {
 
 add_action( 'rest_api_init', 'vpdl_pulse_register_rest_routes' );
 function vpdl_pulse_register_rest_routes() {
-	// 1. Read Pulse CRM metrics, quotes, invoices, receipts & tariffs for the Theme subdomain.
+	// 1. Read Pulse CRM metrics, quotes, invoices, receipts, tariffs & dynamic website CMS data for the Theme subdomain.
 	register_rest_route(
 		'pulse/v1',
 		'/pulse-data',
@@ -101,7 +101,7 @@ function vpdl_pulse_verify_api_key( $request ) {
 }
 
 /**
- * Return Pulse CRM metrics and records for the Planning theme.
+ * Return Pulse CRM metrics, records, and dynamic website CMS payloads for the Planning theme.
  *
  * @param WP_REST_Request $request REST request object.
  * @return WP_REST_Response
@@ -122,7 +122,7 @@ function vpdl_pulse_get_data_callback( $request ) {
 	$payload = array(
 		'source_site' => home_url(),
 		'plugin'      => 'VPDL Project Management & CRM OS',
-		'version'     => defined( 'VPDL_VERSION' ) ? VPDL_VERSION : '1.3.1',
+		'version'     => defined( 'VPDL_VERSION' ) ? VPDL_VERSION : '1.4.0',
 		'currency'    => (string) get_option( 'vpdl_currency', '£' ),
 		'vat_rate'    => (float) get_option( 'vpdl_vat_rate', 20.00 ),
 		'logo_url'    => function_exists( 'vpdl_get_company_logo_url' ) ? vpdl_get_company_logo_url() : '',
@@ -234,6 +234,100 @@ function vpdl_pulse_get_data_callback( $request ) {
 		);
 	}
 	// phpcs:enable
+
+	// =========================================================
+	// DYNAMIC WEBSITE CMS PAYLOADS (Cross-Subdomain Sync)
+	// =========================================================
+
+	// A. Quote Calculator Settings & Repeaters.
+	if ( in_array( $resource, array( 'all', 'calculator' ), true ) ) {
+		$calc_keys = array(
+			'calc_phone_display',
+			'calc_phone_link',
+			'calc_consult_url',
+			'calc_resources_url',
+			'calc_projects_url',
+			'calc_hero_kicker',
+			'calc_hero_title',
+			'calc_hero_lead',
+			'calc_step1_badge',
+			'calc_step1_title',
+			'calc_step1_subtext',
+			'calc_step2_badge',
+			'calc_step2_title',
+			'calc_step2_subtext',
+			'calc_step3_badge',
+			'calc_step3_title',
+			'calc_step3_subtext',
+			'calc_currency',
+			'calc_vat_rate',
+			'calc_area_min',
+			'calc_area_max',
+			'calc_area_step',
+			'calc_area_default',
+			'calc_area_min_label',
+			'calc_area_mid_label',
+			'calc_area_max_label',
+			'calc_submit_btn_text',
+			'calc_summary_kicker',
+			'calc_summary_title',
+			'calculator_note',
+			'calc_guarantee_title',
+			'calc_guarantee_desc',
+			'calc_guidance_tag',
+			'calc_guidance_title',
+			'calc_guidance_desc',
+			'calc_stats',
+			'calc_typologies',
+			'calc_disciplines',
+		);
+
+		$calculator_data = array();
+		foreach ( $calc_keys as $ck ) {
+			$val = get_option( 'vpdl_web_' . $ck, null );
+			if ( null !== $val && false !== $val && '' !== $val ) {
+				$calculator_data[ $ck ] = $val;
+			}
+		}
+		$payload['calculator'] = $calculator_data;
+	}
+
+	// B. Careers List.
+	if ( in_array( $resource, array( 'all', 'careers' ), true ) ) {
+		$careers = get_option( 'vpdl_web_careers_list', array() );
+		$payload['careers'] = is_array( $careers ) ? array_values( $careers ) : array();
+	}
+
+	// C. Projects Portfolio, Stats, Gallery & Regional Hubs.
+	if ( in_array( $resource, array( 'all', 'projects' ), true ) ) {
+		$projects = get_option( 'vpdl_web_projects_list', array() );
+		$payload['projects_data'] = array(
+			'projects'      => is_array( $projects ) ? array_values( $projects ) : array(),
+			'stats'         => (array) get_option( 'vpdl_web_proj_stats', array() ),
+			'gallery'       => (array) get_option( 'vpdl_web_proj_gallery', array() ),
+			'hubs'          => (array) get_option( 'vpdl_web_proj_hubs', array() ),
+			'hero_kicker'   => (string) get_option( 'vpdl_web_proj_hero_kicker', '' ),
+			'hero_title'    => (string) get_option( 'vpdl_web_proj_hero_title', '' ),
+			'hero_lead'     => (string) get_option( 'vpdl_web_proj_hero_lead', '' ),
+			'map_embed_url' => (string) get_option( 'vpdl_web_proj_map_embed_url', '' ),
+		);
+	}
+
+	// D. Services Directory, Tariffs & FAQs.
+	if ( in_array( $resource, array( 'all', 'services' ), true ) ) {
+		$srv_list = get_option( 'vpdl_web_services_list', array() );
+		$payload['services_data'] = array(
+			'services'      => is_array( $srv_list ) ? array_values( $srv_list ) : array(),
+			'tariffs'       => (array) get_option( 'vpdl_web_srv_tariffs', array() ),
+			'faqs'          => (array) get_option( 'vpdl_web_srv_faqs', array() ),
+			'hero_tag'      => (string) get_option( 'vpdl_web_srv_hero_tag', '' ),
+			'hero_title'    => (string) get_option( 'vpdl_web_srv_hero_title', '' ),
+			'hero_lead'     => (string) get_option( 'vpdl_web_srv_hero_lead', '' ),
+			'phone_display' => (string) get_option( 'vpdl_web_srv_phone_display', '' ),
+			'phone_link'    => (string) get_option( 'vpdl_web_srv_phone_link', '' ),
+			'hours'         => (string) get_option( 'vpdl_web_srv_hours', '' ),
+		);
+	}
 
 	return new WP_REST_Response( $payload, 200 );
 }
